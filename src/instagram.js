@@ -126,7 +126,7 @@ class InstagramClient {
     this.timeoutMs = timeoutMs;
     this.usage = null; // { percent, regainMinutes, at }
     this.now = now;
-    this.callLog = []; // Zeitpunkte aller Anfragen der letzten Stunde
+    this.callLog = []; // { t, kind, rejected } aller Anfragen der letzten Stunde
     this.limitEstimate = null; // geschätzte erlaubte Anfragen pro Stunde
     this.lastLimitHitAt = 0;
     this.lastHeaderAt = 0;
@@ -135,21 +135,40 @@ class InstagramClient {
 
   /** Anzahl eigener Anfragen in der letzten Stunde (Instagram zählt eine rollierende Stunde). */
   callsLastHour(now = this.now()) {
-    while (this.callLog.length && now - this.callLog[0] >= HOUR_MS) this.callLog.shift();
+    while (this.callLog.length && now - this.callLog[0].t >= HOUR_MS) this.callLog.shift();
     return this.callLog.length;
+  }
+
+  /** Übersicht der letzten Stunde: Anfragen nach Art und wie oft Instagram gebremst hat. */
+  statsLastHour(now = this.now()) {
+    this.callsLastHour(now);
+    const stats = { total: 0, dm: 0, reply: 0, poll: 0, other: 0, rejected: 0 };
+    for (const c of this.callLog) {
+      stats.total++;
+      stats[c.kind] = (stats[c.kind] || 0) + 1;
+      if (c.rejected) stats.rejected++;
+    }
+    return stats;
+  }
+
+  /**
+   * Ohne Auslastungs-Angaben von Meta weiß das Tool nicht, ob mehr erlaubt wäre. Ist viel zu tun und hat
+   * Instagram 15 Minuten lang nicht gebremst, wird die Annahme vorsichtig um 15 % erhöht ("Herantasten").
+   * Bremst Instagram, lernt das Tool die Grenze sofort neu (learnLimit).
+   */
+  considerRaisingLimit(defaultLimit, now = this.now()) {
+    const quietFor = 15 * 60 * 1000;
+    if (now - this.lastHeaderAt < USAGE_TTL_MS) return; // Meta liefert Angaben – dann wird genau gerechnet
+    if (now - this.lastLimitHitAt < quietFor || now - this.lastProbeAt < quietFor) return;
+    this.limitEstimate = Math.round((this.limitEstimate || defaultLimit) * 1.15);
+    this.lastProbeAt = now;
   }
 
   /**
    * Geschätztes Stundenlimit (Anfragen pro Stunde) – gelernt aus Metas Auslastungs-Angaben
    * bzw. aus dem Moment, in dem Instagram bremst. null, solange unbekannt.
    */
-  estimatedHourlyLimit(now = this.now()) {
-    // Ohne Auslastungs-Angaben von Meta: Wurde eine Stunde lang nicht gebremst, das Limit vorsichtig
-    // um 10 % höher ansetzen – so findet das Tool auch wieder heraus, wenn mehr erlaubt ist.
-    if (this.limitEstimate && now - this.lastHeaderAt > USAGE_TTL_MS && now - this.lastLimitHitAt > HOUR_MS && now - this.lastProbeAt > HOUR_MS) {
-      if (this.lastProbeAt) this.limitEstimate = Math.round(this.limitEstimate * 1.1);
-      this.lastProbeAt = now;
-    }
+  estimatedHourlyLimit() {
     return this.limitEstimate;
   }
 
@@ -231,7 +250,9 @@ class InstagramClient {
       init.body = JSON.stringify(json);
     }
 
-    this.callLog.push(this.now());
+    const kind = /\/messages$/.test(path) ? 'dm' : /\/replies$/.test(path) ? 'reply' : method === 'GET' && /^\/\d+(\/comments)?$/.test(path) ? 'poll' : 'other';
+    const entry = { t: this.now(), kind, rejected: false };
+    this.callLog.push(entry);
     let res;
     try {
       res = await this.fetch(url, init);
@@ -255,6 +276,7 @@ class InstagramClient {
       const rateLimited = RATE_LIMIT_CODES.has(code) || res.status === 429;
       const transient = res.status >= 500 || e.is_transient === true || TRANSIENT_CODES.has(code);
       if (rateLimited) {
+        entry.rejected = true;
         this.recordUsage(usage, { limited: true });
         this.learnLimit({ limited: true });
       } else this.recordUsage(usage);

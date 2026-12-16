@@ -189,6 +189,9 @@ function createApp({ config, store, client, poller = null, worker = null, update
           ? Math.round(worker.currentIntervalMs(store.jobCounts().pending + store.jobCounts().running) / 1000)
           : 0,
         retryable_failed: retryableFailures(store).length,
+        last_hour: client.statsLastHour ? client.statsLastHour() : null,
+        estimated_limit: client.estimatedHourlyLimit ? client.estimatedHourlyLimit() : null,
+        buttons_unsupported: !!store.getSetting('dm_buttons_unsupported_at'),
       },
       comments_total: store.countComments(),
       graph_version: config.graphVersion,

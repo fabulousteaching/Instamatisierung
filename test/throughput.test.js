@@ -152,3 +152,90 @@ test('Freies Kontingent geht an die DMs', () => {
   assert.ok(quietPolling < busyPolling, 'weniger Abfragen -> schnellere DMs');
   assert.equal(Math.round(quietPolling / 1000), Math.round(3600 / 170), 'bei 10 anderen Anfragen: 170 DMs pro Stunde möglich');
 });
+
+test('Lehnt Instagram Buttons ab, wird danach direkt Text mit Link gesendet (1 statt 2 Anfragen)', async () => {
+  const store = openDatabase(':memory:');
+  store.setSetting('ig_user_id', '1000');
+  store.createRule({
+    name: 'Btn', enabled: true, match_type: 'contains', keywords: ['einmaleins'], media_ids: [], reply_enabled: false,
+    reply_variants: [], dm_enabled: true, dm_text: 'Hier!', dm_button_title: 'Download', dm_button_url: 'https://example.com',
+    once_per_user: false, delay_seconds: 0, priority: 100,
+  });
+  for (let i = 0; i < 3; i++) handleComment(store, comment(i), { now: 0 });
+  const sent = [];
+  const client = {
+    sendPrivateReply: async (id, p) => {
+      if (p.button) {
+        const e = new Error('Template not supported');
+        e.code = 100;
+        throw e;
+      }
+      sent.push(p.text);
+      return {};
+    },
+  };
+  let calls = 0;
+  const counting = { sendPrivateReply: (...a) => (calls++, client.sendPrivateReply(...a)) };
+  const worker = new Worker({ store, client: counting, minIntervalMs: 0, logger: silent, now: () => 60000 });
+  await worker.tick();
+  assert.equal(sent.length, 3);
+  assert.equal(sent[0], 'Hier!\n\nDownload: https://example.com');
+  assert.equal(calls, 4, '1. DM: Button + Text, danach nur noch Text');
+  assert.ok(worker.buttonsUnsupported());
+});
+
+test('Kann die Person gar keine DMs empfangen, wird der Button nicht fälschlich abgeschaltet', async () => {
+  const store = openDatabase(':memory:');
+  store.setSetting('ig_user_id', '1000');
+  store.createRule({
+    name: 'Btn', enabled: true, match_type: 'contains', keywords: ['einmaleins'], media_ids: [], reply_enabled: false,
+    reply_variants: [], dm_enabled: true, dm_text: 'Hier!', dm_button_title: 'Download', dm_button_url: 'https://example.com',
+    once_per_user: false, delay_seconds: 0, priority: 100,
+  });
+  handleComment(store, comment(1), { now: 0 });
+  const client = {
+    sendPrivateReply: async () => {
+      const e = new Error('This person isn’t available right now');
+      e.code = 551;
+      throw e;
+    },
+  };
+  const worker = new Worker({ store, client, minIntervalMs: 0, logger: silent, now: () => 60000 });
+  await worker.tick();
+  assert.equal(store.jobCounts().failed, 1);
+  assert.equal(worker.buttonsUnsupported(), false);
+});
+
+test('Ohne Angaben von Meta tastet sich das Tool an ein höheres Limit heran', () => {
+  let now = Date.now();
+  const client = new InstagramClient({ version: 'v25.0', getToken: () => 'IGAA', now: () => now });
+  client.considerRaisingLimit(200, now);
+  assert.equal(client.estimatedHourlyLimit(), 230, '+15 %');
+  client.considerRaisingLimit(200, now + 60 * 1000);
+  assert.equal(client.estimatedHourlyLimit(), 230, 'nicht öfter als alle 15 Min.');
+  now += 16 * 60 * 1000;
+  client.considerRaisingLimit(200, now);
+  assert.equal(client.estimatedHourlyLimit(), 265);
+  now += 16 * 60 * 1000;
+  client.lastHeaderAt = now - 60 * 1000; // Meta hat vor 1 Min. Angaben geliefert -> genau rechnen statt tasten
+  client.considerRaisingLimit(200, now);
+  assert.equal(client.estimatedHourlyLimit(), 265);
+});
+
+test('Übersicht der letzten Stunde zählt Anfragen nach Art', async () => {
+  let n = 0;
+  const client = new InstagramClient({
+    version: 'v25.0',
+    getToken: () => 'IGAA',
+    fetchImpl: async () =>
+      ++n === 3
+        ? new Response(JSON.stringify({ error: { message: '(#4) limit', code: 4 } }), { status: 403 })
+        : new Response('{}', { status: 200 }),
+  });
+  await client.sendPrivateReply('c1', { text: 'x' });
+  await client.replyToComment('c1', 'y');
+  await client.sendPrivateReply('c2', { text: 'x' }).catch(() => {});
+  await client.getCommentCount('1790');
+  const s = client.statsLastHour();
+  assert.deepEqual({ dm: s.dm, reply: s.reply, poll: s.poll, rejected: s.rejected, total: s.total }, { dm: 2, reply: 1, poll: 1, rejected: 1, total: 4 });
+});

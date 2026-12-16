@@ -422,6 +422,7 @@ function openEditor(rule) {
 
   $('#media-grid').replaceChildren();
   $('#media-status').textContent = '';
+  $('#button-hint').classList.toggle('hidden', !state.status?.limits?.buttons_unsupported);
   updateEditorVisibility();
   showTab('editor');
   if (r.media_ids.length) loadMedia();
@@ -703,6 +704,23 @@ function renderActivityMeta() {
       : ' Das Tool schaut automatisch etwa jede Minute bei Instagram nach neuen Kommentaren.';
   }
   box.textContent = text;
+
+  // Übersicht der letzten Stunde (echte Zahlen von Instagram)
+  const h = state.status?.limits?.last_hour;
+  if (h && h.total > 0) {
+    const parts = [
+      plural(h.dm, 'DM', 'DMs'),
+      plural(h.reply, 'öffentliche Antwort', 'öffentliche Antworten'),
+      `${h.poll}× nachgeschaut`,
+    ];
+    if (h.rejected) parts.push(`${h.rejected}× von Instagram gebremst`);
+    const limit = state.status.limits.estimated_limit;
+    box.append(
+      el('br'),
+      el('strong', { text: 'Letzte Stunde: ' }),
+      `${parts.join(' · ')} – insgesamt ${h.total} Anfragen an Instagram${limit ? ` (erlaubt sind geschätzt ca. ${limit} pro Stunde)` : ''}.`,
+    );
+  }
 }
 
 function startActivityPolling() {

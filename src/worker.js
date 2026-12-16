@@ -140,6 +140,10 @@ class Worker {
     let processed = 0;
     try {
       let job;
+      // Viel zu tun? Dann vorsichtig ausprobieren, ob Instagram mehr erlaubt als angenommen.
+      if (this.client.considerRaisingLimit && this.store.countDueJobs(this.now()) > SMALL_QUEUE) {
+        this.client.considerRaisingLimit(DEFAULT_HOURLY_LIMIT, this.now());
+      }
       while (this.canSendNow() && (job = this.store.claimNextJob(this.now()))) {
         await this.process(job);
         processed++;
@@ -148,6 +152,19 @@ class Worker {
       this.busy = false;
     }
     return processed;
+  }
+
+  /** Lehnt Instagram Buttons in DMs ab? (gemerkt für 24 Std., danach wird es nochmal probiert) */
+  buttonsUnsupported() {
+    const at = Number(this.store.getSetting('dm_buttons_unsupported_at') || 0);
+    return at > 0 && this.now() - at < 24 * 60 * MINUTE;
+  }
+
+  markButtonsUnsupported() {
+    if (!this.buttonsUnsupported()) {
+      this.store.setSetting('dm_buttons_unsupported_at', this.now());
+      this.logger.warn('Instagram lehnt Buttons in DMs ab – Links werden ab jetzt direkt als Text gesendet.');
+    }
   }
 
   async throttle() {
@@ -204,19 +221,26 @@ class Worker {
     }
 
     if (job.type === 'dm') {
-      await this.throttle();
-      try {
-        const res = await this.client.sendPrivateReply(job.comment_id, payload);
-        return { message_id: res?.message_id ?? null };
-      } catch (err) {
-        // Falls Instagram die Button-Vorlage ablehnt: als reinen Text mit Link senden.
-        if (!payload.button || err.transient) throw err;
-        this.logger.warn(`Button-Nachricht abgelehnt (${errorText(err)}), sende Text mit Link.`);
+      let templateError = null;
+      if (payload.button && !this.buttonsUnsupported()) {
         await this.throttle();
-        const text = `${payload.text}\n\n${payload.button.title}: ${payload.button.url}`;
-        const res = await this.client.sendPrivateReply(job.comment_id, { text });
-        return { message_id: res?.message_id ?? null, fallback: 'text' };
+        try {
+          const res = await this.client.sendPrivateReply(job.comment_id, payload);
+          return { message_id: res?.message_id ?? null };
+        } catch (err) {
+          // Falls Instagram die Button-Vorlage ablehnt: als reinen Text mit Link senden.
+          if (err.transient) throw err;
+          templateError = err;
+          this.logger.warn(`Button-Nachricht abgelehnt (${errorText(err)}), sende Text mit Link.`);
+        }
       }
+      await this.throttle();
+      const text = payload.button ? `${payload.text}\n\n${payload.button.title}: ${payload.button.url}` : payload.text;
+      const res = await this.client.sendPrivateReply(job.comment_id, { text });
+      // Hat der Text geklappt, der Button aber nicht, liegt es am Button: ab jetzt direkt Text senden
+      // (spart pro DM eine Anfrage – bei vielen DMs ein Vielfaches an Tempo).
+      if (templateError) this.markButtonsUnsupported();
+      return { message_id: res?.message_id ?? null, fallback: payload.button ? 'text' : undefined };
     }
 
     throw new Error(`Unbekannter Job-Typ: ${job.type}`);
