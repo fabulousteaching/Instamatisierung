@@ -1,8 +1,9 @@
 {
-  "version": "1.2.1",
+  "version": "1.2.2",
   "date": "2026-12-16",
   "notes": [
     "Mehr DMs pro Stunde: Bei Beiträgen mit sehr vielen Kommentaren lädt der Abfrage-Modus nur noch die neuen Kommentare statt jedes Mal mehrere Seiten. Das spart einen Großteil der Instagram-Anfragen – sie stehen jetzt für DMs zur Verfügung.",
+    "Die Update-Suche findet neue Versionen jetzt sofort (vorher teils erst nach einigen Minuten).",
     "Enthält alle Verbesserungen aus 1.2.0 (Warteschlange läuft durchgehend, Tempo und Restzeit im Reiter Aktivität)."
   ]
 }

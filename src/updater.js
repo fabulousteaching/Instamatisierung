@@ -15,6 +15,9 @@ const { spawn } = require('node:child_process');
 const APP_DIR = path.join(__dirname, '..');
 const REPO = 'fabulousteaching/Instamatisierung';
 const BRANCH = process.env.INSTAMATISIERUNG_BRANCH || 'claude/charming-archimedes-mdvv6l';
+// Direkt über die GitHub-Schnittstelle (immer aktuell); raw.githubusercontent.com als Ausweichweg
+// (wird dort bis zu 5 Minuten zwischengespeichert).
+const RELEASE_API_URL = `https://api.github.com/repos/${REPO}/contents/release.json?ref=${encodeURIComponent(BRANCH)}`;
 const RELEASE_URL = `https://raw.githubusercontent.com/${REPO}/${BRANCH}/release.json`;
 const CHECK_TTL_MS = 60 * 60 * 1000;
 const RESTART_EXIT_CODE = 75;
@@ -96,12 +99,20 @@ class Updater {
     const current = this.runningVersion;
     let release = null;
     let error = null;
-    try {
-      const res = await this.fetch(`${RELEASE_URL}?t=${this.now()}`, { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      release = await res.json();
-    } catch (err) {
-      error = `Update-Infos konnten nicht abgerufen werden (${err.message}).`;
+    const sources = [
+      [RELEASE_API_URL, { Accept: 'application/vnd.github.raw+json', 'User-Agent': 'instamatisierung-updater' }],
+      [`${RELEASE_URL}?t=${this.now()}`, {}],
+    ];
+    for (const [url, headers] of sources) {
+      try {
+        const res = await this.fetch(url, { headers, signal: AbortSignal.timeout(10000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        release = await res.json();
+        error = null;
+        break;
+      } catch (err) {
+        error = `Update-Infos konnten nicht abgerufen werden (${err.message}).`;
+      }
     }
     const latest = release && typeof release.version === 'string' ? release.version : null;
     const data = {
@@ -144,4 +155,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, compareVersions, readLocalVersion, RESTART_EXIT_CODE, RELEASE_URL };
+module.exports = { Updater, compareVersions, readLocalVersion, RESTART_EXIT_CODE, RELEASE_URL, RELEASE_API_URL };

@@ -40,6 +40,16 @@ test('Update-Prüfung erkennt neue Versionen und merkt sich das Ergebnis', async
   const same = new Updater({ fetchImpl: release(readLocalVersion()), logger: silent });
   assert.equal((await same.check()).update_available, false);
 
+  // GitHub-Schnittstelle gesperrt (Limit) -> Ausweichweg über raw.githubusercontent.com
+  const fallback = new Updater({
+    fetchImpl: async (url, ...rest) =>
+      String(url).includes('api.github.com') ? new Response('{}', { status: 403 }) : release('9.9.9')(url, ...rest),
+    logger: silent,
+  });
+  const f = await fallback.check();
+  assert.equal(f.latest, '9.9.9');
+  assert.equal(f.error, null);
+
   const broken = new Updater({ fetchImpl: async () => new Response('nein', { status: 404 }), logger: silent });
   const b = await broken.check();
   assert.equal(b.update_available, false);
