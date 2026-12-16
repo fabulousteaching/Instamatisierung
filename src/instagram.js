@@ -139,6 +139,32 @@ class InstagramClient {
     return this.callLog.length;
   }
 
+  /** Gelerntes Wissen über das Instagram-Limit – zum Speichern, damit es einen Neustart überlebt. */
+  exportState(now = this.now()) {
+    this.callsLastHour(now);
+    return {
+      savedAt: now,
+      limitEstimate: this.limitEstimate,
+      lastLimitHitAt: this.lastLimitHitAt,
+      lastProbeAt: this.lastProbeAt,
+      callLog: this.callLog.map((c) => [c.t, c.kind, c.rejected ? 1 : 0]),
+    };
+  }
+
+  importState(state, now = this.now()) {
+    if (!state || typeof state !== 'object') return;
+    if (now - Number(state.savedAt || 0) > 6 * HOUR_MS) return; // zu alt – lieber neu lernen
+    if (Number.isFinite(state.limitEstimate) && state.limitEstimate > 0) this.limitEstimate = state.limitEstimate;
+    this.lastLimitHitAt = Number(state.lastLimitHitAt) || 0;
+    this.lastProbeAt = Number(state.lastProbeAt) || 0;
+    if (Array.isArray(state.callLog)) {
+      this.callLog = state.callLog
+        .filter((e) => Array.isArray(e) && now - e[0] < HOUR_MS)
+        .map(([t, kind, rejected]) => ({ t, kind, rejected: !!rejected }))
+        .sort((a, b) => a.t - b.t);
+    }
+  }
+
   /** Übersicht der letzten Stunde: Anfragen nach Art und wie oft Instagram gebremst hat. */
   statsLastHour(now = this.now()) {
     this.callsLastHour(now);

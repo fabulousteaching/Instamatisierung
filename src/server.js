@@ -25,6 +25,7 @@ const { Worker, retryableFailures, retryRateLimitFailures } = require('./worker'
 const { Poller } = require('./poller');
 const { Updater } = require('./updater');
 const secondApp = require('./secondapp');
+const { saveClientState, loadClientState } = require('./persist');
 const {
   COOKIE_NAME,
   SESSION_TTL_MS,
@@ -533,6 +534,21 @@ async function main() {
     getMode: () => store.getSetting('app2_api_mode'),
     getAccountId: () => store.getSetting('app2_ig_user_id') || getAccountId(store),
   });
+
+  // Gelerntes Wissen über das Instagram-Limit aus der Datenbank laden und regelmäßig sichern,
+  // damit ein Neustart (z. B. durch ein Update) das Tempo nicht ausbremst.
+  loadClientState(store, 'client1', client);
+  loadClientState(store, 'client2', client2);
+  const persistLimiter = () => {
+    try {
+      saveClientState(store, 'client1', client);
+      saveClientState(store, 'client2', client2);
+    } catch {
+      /* beim Beenden nicht mehr möglich – egal */
+    }
+  };
+  setInterval(persistLimiter, 15000).unref?.();
+  process.on('exit', persistLimiter);
 
   const worker = new Worker({
     store,

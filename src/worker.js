@@ -91,8 +91,15 @@ class Lane {
     let interval;
     if (limit) {
       // Gleichmäßig über die Stunde verteilen; was der Abfrage-Modus nicht braucht, geht an die DMs.
-      const allCalls = client.callsLastHour ? client.callsLastHour(now) : this.sendsLastHour(now);
-      const others = Math.max(0, allCalls - this.sendsLastHour(now));
+      // Andere Anfragen = Nachschauen & Sonstiges (nicht DMs/Antworten) – zählt auch, was vor einem Neustart geschah.
+      let others;
+      if (client.statsLastHour) {
+        const st = client.statsLastHour(now);
+        others = (st.poll || 0) + (st.other || 0);
+      } else {
+        const allCalls = client.callsLastHour ? client.callsLastHour(now) : this.sendsLastHour(now);
+        others = Math.max(0, allCalls - this.sendsLastHour(now));
+      }
       const budget = Math.min(limit * TOTAL_SHARE, Math.max(limit * MIN_SEND_SHARE, limit * TOTAL_SHARE - others));
       const evenly = (60 * 60 * 1000) / Math.max(1, budget);
       const quiet = (percent === null || percent < 30) && queued <= SMALL_QUEUE;
@@ -203,8 +210,10 @@ class Worker {
     return this.lanes().map((l) => ({
       name: l.name,
       paused_until: l.pausedUntil > now ? l.pausedUntil : null,
-      sent_last_hour: l.sendsLastHour(now),
+      sent_last_hour: l.client.statsLastHour ? (l.client.statsLastHour(now).dm || 0) + (l.client.statsLastHour(now).reply || 0) : l.sendsLastHour(now),
+      rejected_last_hour: l.client.statsLastHour ? l.client.statsLastHour(now).rejected || 0 : 0,
       estimated_limit: l.client.estimatedHourlyLimit ? l.client.estimatedHourlyLimit() : null,
+      interval_seconds: Math.round(l.intervalMs(this.store.countDueJobs(now), now) / 1000),
     }));
   }
 

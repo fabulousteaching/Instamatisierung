@@ -312,3 +312,25 @@ test('Nach einem Neustart bei vollem Kontingent bremst sich das Tool nicht selbs
   await worker.tick();
   assert.equal(store.jobCounts().done >= 1, true, 'Nachricht geht raus');
 });
+
+test('Gelerntes Wissen über das Limit überlebt einen Neustart', () => {
+  const { saveClientState, loadClientState } = require('../src/persist');
+  const store = openDatabase(':memory:');
+  let now = Date.now();
+  const before = new InstagramClient({ version: 'v25.0', getToken: () => 'IGAA', now: () => now });
+  before.limitEstimate = 200;
+  for (let i = 0; i < 150; i++) before.callLog.push({ t: now - (150 - i) * 20000, kind: i % 10 === 0 ? 'poll' : 'dm', rejected: false });
+  saveClientState(store, 'client1', before, now);
+
+  now += 30 * 1000; // Neustart
+  const after = new InstagramClient({ version: 'v25.0', getToken: () => 'IGAA', now: () => now });
+  loadClientState(store, 'client1', after, now);
+  assert.equal(after.estimatedHourlyLimit(), 200);
+  assert.ok(after.callsLastHour(now) >= 140, 'Anfragen der letzten Stunde bekannt');
+  assert.equal(after.statsLastHour(now).poll, 15);
+
+  // Zu alter Stand wird ignoriert
+  const later = new InstagramClient({ version: 'v25.0', getToken: () => 'IGAA', now: () => now + 7 * 60 * MIN });
+  loadClientState(store, 'client1', later, now + 7 * 60 * MIN);
+  assert.equal(later.estimatedHourlyLimit(), null);
+});

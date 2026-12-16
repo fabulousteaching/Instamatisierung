@@ -714,13 +714,19 @@ function renderActivityMeta() {
       `${h.poll}× nachgeschaut`,
     ];
     if (h.rejected) parts.push(`${h.rejected}× von Instagram gebremst`);
-    const limit = state.status.limits.estimated_limit;
     const lanes = state.status.limits.lanes || [];
-    const perApp = lanes.length > 1 ? ` · ${lanes.map((l) => `${l.name}: ${l.sent_last_hour} gesendet${l.paused_until ? ' (gebremst)' : ''}`).join(' · ')}` : '';
+    const laneText = (l) => {
+      const bits = [];
+      if (lanes.length > 1) bits.push(`${l.sent_last_hour} gesendet`);
+      bits.push(l.paused_until ? 'gerade gebremst' : `Tempo: 1 Nachricht alle ${l.interval_seconds} s`);
+      if (l.estimated_limit) bits.push(`Limit ca. ${l.estimated_limit}/Std.`);
+      return lanes.length > 1 ? `${l.name}: ${bits.join(', ')}` : bits.join(' · ');
+    };
+    const perApp = lanes.length ? ` · ${lanes.map(laneText).join(' · ')}` : '';
     box.append(
       el('br'),
       el('strong', { text: 'Letzte Stunde: ' }),
-      `${parts.join(' · ')} – insgesamt ${h.total} Anfragen an Instagram${limit && lanes.length <= 1 ? ` (erlaubt sind geschätzt ca. ${limit} pro Stunde)` : ''}${perApp}.`,
+      `${parts.join(' · ')} – insgesamt ${h.total} Anfragen an Instagram${perApp}.`,
     );
   }
 }

@@ -1,10 +1,8 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "date": "2026-12-16",
   "notes": [
-    "NEU: Zweite Meta-App verbinden (Einstellungen → „Zweite Meta-App“). Das Tool verteilt die DMs auf beide Apps – jede hat ihr eigenes Instagram-Kontingent. In der Simulation fast doppelt so viele DMs pro Stunde.",
-    "Jede Nachricht wird weiterhin nur genau einmal verschickt. Bremst Instagram eine App, übernimmt die andere sofort.",
-    "Metas Obergrenze von 750 DMs pro Stunde und Konto wird eingehalten.",
-    "Reiter Aktivität zeigt, wie viel jede App in der letzten Stunde gesendet hat."
+    "Schneller nach Updates und Neustarts: Das Tool merkt sich jetzt, was es über dein Instagram-Limit gelernt hat. Bisher war es nach jedem Neustart rund eine Stunde lang übervorsichtig (in der Nachstellung nur etwa die Hälfte der DMs).",
+    "Reiter Aktivität: zeigt jetzt das aktuelle Tempo („1 Nachricht alle … s“), das geschätzte Limit und wie oft Instagram gebremst hat – je App."
   ]
 }
