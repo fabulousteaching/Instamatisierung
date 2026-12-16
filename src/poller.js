@@ -48,6 +48,7 @@ class Poller {
     this.slowCounter = 0;
     this.lastSkipLog = 0;
     this.lastRun = null;
+    this.countErrors = 0;
   }
 
   start() {
@@ -73,6 +74,7 @@ class Poller {
    * @returns {Promise<Map<string, number|null>>}
    */
   async mediaToCheck() {
+    this.countErrors = 0;
     const rules = this.store.listEnabledRules();
     const counts = new Map();
     if (rules.length === 0) return counts;
@@ -88,6 +90,7 @@ class Poller {
         counts.set(id, this.client.getCommentCount ? await this.client.getCommentCount(id) : null);
       } catch (err) {
         if (err.rateLimited) throw err;
+        this.countErrors++;
         this.logger.warn(`Beitrag ${id} nicht abrufbar: ${err}`);
       }
     }
@@ -145,6 +148,7 @@ class Poller {
 
       let checked = 0;
       let fresh = 0;
+      let failed = this.countErrors;
       for (const [mediaId, count] of counts) {
         if (!force && !this.needsFetch(mediaId, count, now)) continue;
         let comments;
@@ -154,6 +158,7 @@ class Poller {
           );
         } catch (err) {
           this.logger.warn(`Kommentare für Beitrag ${mediaId} nicht abrufbar: ${err}`);
+          failed++;
           if (err.rateLimited) break;
           continue;
         }
@@ -178,7 +183,7 @@ class Poller {
           }
         }
       }
-      this.lastRun = { at: now, checked, new: fresh };
+      if (failed === 0) this.lastRun = { at: now, checked, new: fresh };
       return { checked, new: fresh };
     } finally {
       this.busy = false;

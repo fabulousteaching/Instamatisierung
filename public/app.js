@@ -637,9 +637,10 @@ async function loadActivity() {
     [data] = await Promise.all([api('GET', `/comments?limit=${state.activityCount}`), loadStatus()]);
   } catch (err) {
     list.replaceChildren(el('p', { class: 'error', text: err.message }));
-    return;
+    return false;
   }
   renderStats();
+  renderActivityMeta();
   list.replaceChildren();
   if (data.items.length === 0) {
     list.append(
@@ -679,6 +680,22 @@ async function loadActivity() {
     );
   }
   $('#more-activity').classList.toggle('hidden', data.items.length >= data.total || state.activityCount >= 200);
+  return true;
+}
+
+/** "Stand: …" und wann zuletzt bei Instagram nach neuen Kommentaren geschaut wurde. */
+function renderActivityMeta() {
+  const box = $('#activity-meta');
+  if (!box) return;
+  const time = new Date().toLocaleTimeString('de-DE');
+  const p = state.status?.polling;
+  let text = `Stand: ${time}.`;
+  if (p?.enabled) {
+    text += p.last_run_at
+      ? ` Bei Instagram zuletzt nach neuen Kommentaren geschaut: ${relativeTime(p.last_run_at)} (automatisch etwa jede Minute, bei viel Betrieb seltener).`
+      : ' Das Tool schaut automatisch etwa jede Minute bei Instagram nach neuen Kommentaren.';
+  }
+  box.textContent = text;
 }
 
 function startActivityPolling() {
@@ -693,7 +710,12 @@ function stopActivityPolling() {
   state.activityTimer = null;
 }
 
-$('#refresh-activity').addEventListener('click', loadActivity);
+$('#refresh-activity').addEventListener('click', (e) =>
+  withBusy(e.currentTarget, async () => {
+    const ok = await loadActivity();
+    if (ok) toast('Aktualisiert ✓');
+  }),
+);
 $('#more-activity').addEventListener('click', () => {
   state.activityCount = Math.min(state.activityCount + 30, 200);
   loadActivity();

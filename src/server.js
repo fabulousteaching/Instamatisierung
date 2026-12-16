@@ -179,6 +179,7 @@ function createApp({ config, store, client, poller = null, worker = null, update
         enabled: !!(poller && poller.intervalMs),
         interval_seconds: poller ? Math.round(poller.intervalMs / 1000) : 0,
         since: Number(store.getSetting('poll_since')) || null,
+        last_run_at: poller?.lastRun?.at ?? null,
       },
       jobs: store.jobCounts(),
       limits: {

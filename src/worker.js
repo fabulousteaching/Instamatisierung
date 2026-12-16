@@ -100,10 +100,6 @@ class Worker {
   canSendNow() {
     const now = this.now();
     if (now < this.pausedUntil) return false;
-    // Kontingent (laut Meta bzw. eigener Zählung) praktisch voll? Dann warten, bis wieder Platz ist,
-    // statt Anfragen ins Leere zu schicken – sie würden selbst wieder mitgezählt.
-    const usage = this.client.usageInfo ? this.client.usageInfo(now) : null;
-    if (usage && usage.estimated && usage.percent >= 97) return false;
     return now >= this.lastCallAt + this.currentIntervalMs();
   }
 

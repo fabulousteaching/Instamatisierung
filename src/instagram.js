@@ -28,6 +28,8 @@ const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80001, 80002, 80003, 80004, 80
 /** Wie lange eine gemessene Auslastung als aktuell gilt. */
 const USAGE_TTL_MS = 10 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+/** Kleinste Annahme fürs Stundenlimit – schützt davor, sich bei einer Fehlmessung selbst auszubremsen. */
+const MIN_HOURLY_LIMIT = 60;
 
 /**
  * Liest die Auslastungs-Angaben, die Meta bei jeder Antwort mitschickt
@@ -152,15 +154,19 @@ class InstagramClient {
   }
 
   learnLimit({ percent = null, limited = false }) {
-    const calls = this.callsLastHour();
+    const now = this.now();
+    if (limited) this.lastLimitHitAt = now;
+    else if (percent !== null) this.lastHeaderAt = now;
+    // Die eigene Zählung kennt nur Anfragen seit dem Start dieses Prozesses. Instagram zählt aber
+    // auch die Anfragen von davor (z. B. vor einem Neustart/Update) mit – in der ersten Stunde kann
+    // die Schätzung daher zu niedrig ausfallen. Deshalb nie unter MIN_HOURLY_LIMIT schätzen,
+    // so kann sich das Tool nicht selbst ausbremsen.
+    const calls = this.callsLastHour(now);
     let estimate = null;
-    if (limited) {
-      this.lastLimitHitAt = this.now();
-      estimate = Math.max(10, calls);
-    } else if (percent !== null) this.lastHeaderAt = this.now();
-    if (limited) estimate = Math.max(10, calls);
+    if (limited) estimate = calls;
     else if (percent !== null && percent >= 10 && calls >= 3) estimate = calls / (percent / 100);
     if (!estimate || !Number.isFinite(estimate)) return;
+    estimate = Math.max(MIN_HOURLY_LIMIT, estimate);
     // Beim Bremsen sofort übernehmen, sonst sanft angleichen.
     this.limitEstimate = limited || !this.limitEstimate ? Math.round(estimate) : Math.round(this.limitEstimate * 0.7 + estimate * 0.3);
   }

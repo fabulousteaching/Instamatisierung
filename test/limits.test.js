@@ -61,8 +61,9 @@ test('Limit-Fehler (#4) wird erkannt und die Auslastung auf 100 % gesetzt', asyn
   assert.equal(err.transient, true);
   assert.equal(err.regainMinutes, 0);
   assert.equal(client.usageInfo().percent, 100);
-  assert.ok(client.usageInfo(Date.now() + 3 * MIN).percent < 100, 'nach kurzer Zeit wird vorsichtig weitergemacht');
-  assert.equal(client.estimatedHourlyLimit(), 10, 'Limit gelernt (mindestens 10)');
+  const later = client.usageInfo(Date.now() + 3 * MIN);
+  assert.ok(!later || later.percent < 100, 'nach kurzer Zeit wird vorsichtig weitergemacht');
+  assert.equal(client.estimatedHourlyLimit(), 60, 'Schätzung nie unter 60 pro Stunde');
 });
 
 test('Worker: bei Instagram-Limit kurz pausieren statt aufzugeben', async () => {
@@ -277,4 +278,37 @@ test('Viele Kommentare: nur neue Seiten laden, beim ersten bekannten Kommentar a
   requested.length = 0;
   await client.listComments('m1', { since: 0, isKnown: (id) => Number(id) <= 995 });
   assert.deepEqual(requested, [undefined], 'normaler Fall: nur 1 Seite pro Abfrage');
+});
+
+
+test('Nach einem Neustart bei vollem Kontingent bremst sich das Tool nicht selbst aus', async () => {
+  let now = Date.now();
+  let limited = true;
+  const client = new InstagramClient({
+    version: 'v25.0',
+    getToken: () => 'IGAA-X',
+    now: () => now,
+    fetchImpl: async () =>
+      limited
+        ? new Response(JSON.stringify({ error: { message: '(#4) Application request limit reached', code: 4 } }), { status: 403 })
+        : new Response(JSON.stringify({ id: 'r1' }), { status: 200 }),
+  });
+  // Direkt nach dem Start: Instagram bremst (Kontingent noch von vor dem Neustart voll)
+  await client.replyToComment('c1', 'Hi').catch(() => {});
+  assert.equal(client.estimatedHourlyLimit(), 60, 'aus 1 Anfrage keine Fehlschätzung unter 60');
+
+  // Auch später wird nie unter 60 pro Stunde geschätzt
+  now += 61 * MIN;
+  for (let i = 0; i < 5; i++) await client.replyToComment('c1', 'Hi').catch(() => {});
+  assert.ok(client.estimatedHourlyLimit() >= 60);
+
+  // Der Versand blockiert nie dauerhaft: Abstand höchstens 5 Minuten
+  const store = setup();
+  handleComment(store, comment('c9', '9'), { now: 0 });
+  const worker = new Worker({ store, client, minIntervalMs: 0, logger: silent, now: () => now });
+  assert.ok(worker.currentIntervalMs(100) <= 5 * MIN);
+  limited = false;
+  now += 6 * MIN;
+  await worker.tick();
+  assert.equal(store.jobCounts().done >= 1, true, 'Nachricht geht raus');
 });

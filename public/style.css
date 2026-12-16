@@ -247,3 +247,4 @@ h3.step { font-size: 14px; margin: 18px 0 6px; color: var(--primary-dark); }
 .banner-info { background: var(--info-bg); color: #3a3fb0; }
 ul.notes { margin: 6px 0 14px; padding-left: 20px; }
 ul.notes li { margin-bottom: 4px; }
+.activity-meta { margin: -4px 0 12px; }
