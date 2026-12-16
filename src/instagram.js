@@ -336,10 +336,11 @@ class InstagramClient {
 
   /**
    * Kommentare (inkl. Antworten im Thread) eines Beitrags – für den Abfrage-Modus.
-   * Lädt bei Bedarf weitere Seiten, bis Kommentare älter als `since` erreicht sind
-   * (höchstens `maxPages` Seiten).
+   * Instagram liefert die neuesten zuerst. Weitere Seiten werden nur geladen, solange darauf
+   * noch ausschließlich neue Kommentare stehen: Sobald ein schon bekannter Kommentar (isKnown)
+   * oder einer älter als `since` auftaucht, ist Schluss – das spart viele Anfragen.
    */
-  async listComments(mediaId, { limit = 50, since = 0, maxPages = 5 } = {}) {
+  async listComments(mediaId, { limit = 50, since = 0, maxPages = 5, isKnown = null } = {}) {
     const fields = 'id,text,timestamp,username,from,parent_id';
     const all = [];
     let after;
@@ -355,6 +356,7 @@ class InstagramClient {
       const times = data.map((c) => Date.parse(c.timestamp)).filter(Number.isFinite);
       const newestFirst = times.length < 2 || times[0] >= times[times.length - 1];
       if (newestFirst && Math.min(...times) < since) break;
+      if (newestFirst && isKnown && data.some((c) => c.id && isKnown(String(c.id)))) break;
     }
     return all;
   }

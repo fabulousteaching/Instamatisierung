@@ -250,3 +250,31 @@ test('Warteschlange: DMs vor öffentlichen Antworten', async () => {
   await worker.tick();
   assert.deepEqual(order, ['dm:c1', 'dm:c2', 'reply:c1', 'reply:c2']);
 });
+
+test('Viele Kommentare: nur neue Seiten laden, beim ersten bekannten Kommentar aufhören', async () => {
+  const page = (from, n) => Array.from({ length: n }, (_, i) => ({ id: String(from - i), timestamp: new Date(Date.UTC(2026, 11, 16, 10, 0, 0) - (1000 - from + i) * 60000).toISOString() }));
+  const pages = {
+    undefined: { data: page(1000, 50), paging: { cursors: { after: 'A' }, next: 'x' } },
+    A: { data: page(950, 50), paging: { cursors: { after: 'B' }, next: 'x' } },
+    B: { data: page(900, 50), paging: { cursors: { after: 'C' }, next: 'x' } },
+  };
+  const requested = [];
+  const client = new InstagramClient({
+    version: 'v25.0',
+    getToken: () => 'IGAA-X',
+    fetchImpl: async (url) => {
+      const after = new URL(url).searchParams.get('after') ?? undefined;
+      requested.push(after);
+      return new Response(JSON.stringify(pages[after]), { status: 200 });
+    },
+  });
+  // Kommentare bis Nr. 940 sind schon bekannt: Seite 1 (1000–951) nur neue, Seite 2 (950–901) enthält bekannte -> Schluss
+  const known = (id) => Number(id) <= 940;
+  const comments = await client.listComments('m1', { since: 0, isKnown: known });
+  assert.deepEqual(requested, [undefined, 'A'], 'nur 2 statt 5 Seiten');
+  assert.equal(comments.length, 100);
+
+  requested.length = 0;
+  await client.listComments('m1', { since: 0, isKnown: (id) => Number(id) <= 995 });
+  assert.deepEqual(requested, [undefined], 'normaler Fall: nur 1 Seite pro Abfrage');
+});

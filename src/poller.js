@@ -149,7 +149,9 @@ class Poller {
         if (!force && !this.needsFetch(mediaId, count, now)) continue;
         let comments;
         try {
-          comments = flattenComments(await this.client.listComments(mediaId, { since: cutoff }));
+          comments = flattenComments(
+            await this.client.listComments(mediaId, { since: cutoff, isKnown: (id) => this.store.hasComment(id) }),
+          );
         } catch (err) {
           this.logger.warn(`Kommentare für Beitrag ${mediaId} nicht abrufbar: ${err}`);
           if (err.rateLimited) break;
