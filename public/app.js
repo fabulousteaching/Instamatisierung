@@ -285,7 +285,11 @@ function renderRules() {
 
     const actions = [];
     if (rule.dm_enabled) actions.push('✉️ DM');
-    if (rule.reply_enabled) actions.push(`💬 Antwort (${plural(rule.reply_variants.length, 'Variante', 'Varianten')})`);
+    if (rule.reply_enabled) {
+      actions.push(
+        `💬 Antwort (${plural(rule.reply_variants.length, 'Variante', 'Varianten')}${rule.dm_enabled && rule.reply_only_when_quiet !== false ? ', bei Andrang nur DM' : ''})`,
+      );
+    }
 
     const scope = rule.media_ids.length === 0 ? '🖼️ Alle Beiträge' : `🖼️ ${plural(rule.media_ids.length, 'Beitrag', 'Beiträge')}`;
     const s = rule.stats;
@@ -395,6 +399,7 @@ function openEditor(rule) {
     dm_button_title: '',
     dm_button_url: '',
     once_per_user: true,
+    reply_only_when_quiet: true,
     delay_seconds: 10,
     priority: 100,
   };
@@ -411,6 +416,7 @@ function openEditor(rule) {
   setField('dm_button_title', r.dm_button_title);
   setField('dm_button_url', r.dm_button_url);
   setField('once_per_user', r.once_per_user);
+  setField('reply_only_when_quiet', r.reply_only_when_quiet !== false);
   setField('delay_seconds', r.delay_seconds);
   setField('priority', r.priority);
 
@@ -499,6 +505,7 @@ form.addEventListener('submit', async (e) => {
     dm_button_title: f.dm_button_title.value,
     dm_button_url: f.dm_button_url.value,
     once_per_user: f.once_per_user.checked,
+    reply_only_when_quiet: f.reply_only_when_quiet.checked,
     delay_seconds: f.delay_seconds.value,
     priority: f.priority.value,
   };

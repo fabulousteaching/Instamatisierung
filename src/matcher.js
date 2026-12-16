@@ -183,6 +183,7 @@ function validateRule(input) {
     dm_button_title: String(src.dm_button_title ?? '').trim(),
     dm_button_url: String(src.dm_button_url ?? '').trim(),
     once_per_user: toBool(src.once_per_user, true),
+    reply_only_when_quiet: toBool(src.reply_only_when_quiet, true),
     delay_seconds: toInt(src.delay_seconds, 10),
     priority: toInt(src.priority, 100),
   };

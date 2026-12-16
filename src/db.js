@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS rules (
   dm_button_title TEXT    NOT NULL DEFAULT '',
   dm_button_url   TEXT    NOT NULL DEFAULT '',
   once_per_user   INTEGER NOT NULL DEFAULT 1,
+  reply_only_when_quiet INTEGER NOT NULL DEFAULT 1,
   delay_seconds   INTEGER NOT NULL DEFAULT 10,
   priority        INTEGER NOT NULL DEFAULT 100,
   created_at      INTEGER NOT NULL,
@@ -67,6 +68,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_comment ON jobs(comment_id);
 const RULE_FIELDS = [
   'name', 'enabled', 'match_type', 'keywords', 'media_ids', 'reply_enabled', 'reply_variants',
   'dm_enabled', 'dm_text', 'dm_button_title', 'dm_button_url', 'once_per_user', 'delay_seconds', 'priority',
+  'reply_only_when_quiet',
 ];
 
 function parseJson(value, fallback) {
@@ -94,6 +96,7 @@ function rowToRule(row) {
     dm_button_title: row.dm_button_title,
     dm_button_url: row.dm_button_url,
     once_per_user: !!row.once_per_user,
+    reply_only_when_quiet: row.reply_only_when_quiet === undefined ? true : !!row.reply_only_when_quiet,
     delay_seconds: row.delay_seconds,
     priority: row.priority,
     created_at: row.created_at,
@@ -115,9 +118,18 @@ function ruleToColumns(rule) {
     dm_button_title: rule.dm_button_title,
     dm_button_url: rule.dm_button_url,
     once_per_user: rule.once_per_user ? 1 : 0,
+    reply_only_when_quiet: rule.reply_only_when_quiet === false ? 0 : 1,
     delay_seconds: rule.delay_seconds,
     priority: rule.priority,
   };
+}
+
+/** Ergänzt neue Spalten in bestehenden Datenbanken (ältere Versionen). */
+function migrate(db) {
+  const columns = db.prepare('PRAGMA table_info(rules)').all().map((c) => c.name);
+  if (!columns.includes('reply_only_when_quiet')) {
+    db.exec('ALTER TABLE rules ADD COLUMN reply_only_when_quiet INTEGER NOT NULL DEFAULT 1');
+  }
 }
 
 function openDatabase(filename) {
@@ -128,6 +140,7 @@ function openDatabase(filename) {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  migrate(db);
   return createStore(db);
 }
 

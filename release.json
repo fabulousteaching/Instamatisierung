@@ -1,10 +1,11 @@
 {
-  "version": "1.2.3",
+  "version": "1.3.0",
   "date": "2026-12-16",
   "notes": [
-    "WICHTIG – Fehler behoben: Nach einem Neustart (z. B. durch ein Update) konnte sich das Tool bei vollem Instagram-Kontingent selbst ausbremsen, sodass die Warteschlange wuchs, aber kaum etwas verschickt wurde. Jetzt wird sie wieder zuverlässig abgearbeitet.",
-    "Aktivität: Der Knopf „Aktualisieren“ zeigt sichtbar, dass er lädt, und meldet „Aktualisiert ✓“.",
-    "Aktivität: Neu steht dort, wann das Tool zuletzt bei Instagram nach neuen Kommentaren geschaut hat.",
-    "Enthält alle Verbesserungen aus 1.2.x (mehr DMs pro Stunde, Warteschlange läuft gleichmäßig)."
+    "Schneller bei großem Andrang: Bei langer Warteschlange schaut das Tool nur noch alle 3–5 Minuten nach neuen Kommentaren (holt dabei bis zu 50 auf einmal) – das frei werdende Kontingent geht an die DMs.",
+    "Anzahl und neue Kommentare eines Beitrags werden mit einer statt zwei Anfragen geholt.",
+    "Das Tool gibt den DMs automatisch alles Kontingent, das gerade nicht fürs Nachschauen gebraucht wird.",
+    "Neue Option je Automation (standardmäßig an): „Bei viel Andrang nur die DM schicken“ – ab 30 wartenden Nachrichten wird keine öffentliche Antwort mehr gepostet.",
+    "In einer Simulation mit 5 Kommentaren pro Minute: 30 % mehr DMs und eine dreimal kürzere Warteschlange als vorher."
   ]
 }

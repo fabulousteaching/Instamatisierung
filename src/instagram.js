@@ -346,10 +346,10 @@ class InstagramClient {
    * noch ausschließlich neue Kommentare stehen: Sobald ein schon bekannter Kommentar (isKnown)
    * oder einer älter als `since` auftaucht, ist Schluss – das spart viele Anfragen.
    */
-  async listComments(mediaId, { limit = 50, since = 0, maxPages = 5, isKnown = null } = {}) {
+  async listComments(mediaId, { limit = 50, since = 0, maxPages = 5, isKnown = null, after: startAfter } = {}) {
     const fields = 'id,text,timestamp,username,from,parent_id';
     const all = [];
-    let after;
+    let after = startAfter;
     for (let page = 0; page < maxPages; page++) {
       const body = await this.request('GET', `/${encodeURIComponent(mediaId)}/comments`, {
         query: { fields: `${fields},replies.limit(50){${fields}}`, limit, after },
@@ -365,6 +365,33 @@ class InstagramClient {
       if (newestFirst && isKnown && data.some((c) => c.id && isKnown(String(c.id)))) break;
     }
     return all;
+  }
+
+  /**
+   * Anzahl UND neueste Kommentare eines Beitrags in einer einzigen Anfrage (spart Kontingent).
+   * Weitere Seiten werden nur geladen, wenn die erste Seite ausschließlich neue Kommentare enthält.
+   * @returns {Promise<{count: number|null, comments: object[]}>}
+   */
+  async getMediaComments(mediaId, { since = 0, isKnown = null, maxPages = 5 } = {}) {
+    const fields = 'id,text,timestamp,username,from,parent_id';
+    const body = await this.request('GET', `/${encodeURIComponent(mediaId)}`, {
+      query: { fields: `comments_count,comments.limit(50){${fields},replies.limit(50){${fields}}}` },
+    });
+    const count = typeof body?.comments_count === 'number' ? body.comments_count : null;
+    const first = body?.comments ?? {};
+    const data = first.data ?? [];
+    const comments = [...data];
+    const after = first.paging?.cursors?.after;
+    if (data.length > 0 && first.paging?.next && after && maxPages > 1) {
+      const times = data.map((c) => Date.parse(c.timestamp)).filter(Number.isFinite);
+      const newestFirst = times.length < 2 || times[0] >= times[times.length - 1];
+      const reachedOld = newestFirst && Math.min(...times) < since;
+      const reachedKnown = newestFirst && isKnown && data.some((c) => c.id && isKnown(String(c.id)));
+      if (!reachedOld && !reachedKnown) {
+        comments.push(...(await this.listComments(mediaId, { since, isKnown, maxPages: maxPages - 1, after })));
+      }
+    }
+    return { count, comments };
   }
 
   /** Öffentliche Antwort unter einen Kommentar. */

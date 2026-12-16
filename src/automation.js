@@ -4,6 +4,8 @@ const { findMatchingRule, buildActions } = require('./matcher');
 
 /** Abstand zwischen DM und öffentlicher Antwort, damit es natürlicher wirkt. */
 const REPLY_GAP_MS = 3000;
+/** Ab so vielen wartenden Nachrichten gilt es als "viel Andrang". */
+const BUSY_THRESHOLD = 30;
 
 function jitter(ms, random) {
   // ±25 % Zufall, damit nicht jede Antwort exakt gleich schnell kommt
@@ -52,11 +54,20 @@ function handleComment(store, comment, { now = Date.now(), random = Math.random 
       return inserted ? { status: 'skipped', note, rule_id: rule.id } : { status: 'duplicate' };
     }
 
-    const note = keyword === '*' ? 'Jeder Kommentar' : `Schlüsselwort: ${keyword}`;
+    const actions = buildActions(rule, comment, random);
+    // Bei viel Andrang die öffentliche Antwort weglassen (falls so eingestellt): Die DM ist das Wichtige,
+    // und jede Antwort kostet Instagram-Kontingent, das dann für DMs fehlt.
+    let skippedReply = false;
+    if (actions.reply && actions.dm && rule.reply_only_when_quiet !== false && store.jobCounts().pending >= BUSY_THRESHOLD) {
+      delete actions.reply;
+      skippedReply = true;
+    }
+
+    let note = keyword === '*' ? 'Jeder Kommentar' : `Schlüsselwort: ${keyword}`;
+    if (skippedReply) note += ' · öffentliche Antwort ausgelassen (viel Andrang)';
     const inserted = store.insertComment({ ...record, rule_id: rule.id, status: 'matched', note });
     if (!inserted) return { status: 'duplicate' };
 
-    const actions = buildActions(rule, comment, random);
     const baseDelay = jitter(rule.delay_seconds * 1000, random);
     const jobs = [];
     if (actions.dm) {

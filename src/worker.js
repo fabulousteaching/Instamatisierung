@@ -15,8 +15,10 @@ const MAX_RETRY_AGE_MS = 6.5 * 24 * 60 * MINUTE;
  * Je voller das Kontingent, desto gleichmäßiger und langsamer wird gesendet –
  * so läuft die Warteschlange durchgehend weiter, statt in eine lange Sperre zu laufen.
  */
-/** Anteil des geschätzten Stundenlimits, den DMs und Antworten nutzen dürfen (Rest: Abfrage-Modus, Puffer). */
-const SEND_SHARE = 0.65;
+/** Diesen Anteil des Stundenlimits nutzen alle Anfragen zusammen höchstens (Rest: Sicherheitspuffer). */
+const TOTAL_SHARE = 0.9;
+/** Mindestens diesen Anteil bekommen DMs und Antworten – auch wenn der Abfrage-Modus viel braucht. */
+const MIN_SEND_SHARE = 0.5;
 /** Bis zu so vielen fälligen Nachrichten wird bei geringer Auslastung sofort gesendet (kein Warten bei wenig Betrieb). */
 const SMALL_QUEUE = 10;
 const MAX_INTERVAL_MS = 5 * 60 * 1000;
@@ -71,6 +73,12 @@ class Worker {
     this.timers = [];
     this.pausedUntil = 0;
     this.limitStreak = 0;
+    this.sendLog = []; // Zeitpunkte eigener Sendungen der letzten Stunde
+  }
+
+  sendsLastHour(now = this.now()) {
+    while (this.sendLog.length && now - this.sendLog[0] >= 60 * MINUTE) this.sendLog.shift();
+    return this.sendLog.length;
   }
 
   /** Aktueller Abstand zwischen zwei Sendungen (ms), abhängig von der Instagram-Auslastung. */
@@ -86,7 +94,11 @@ class Worker {
     if (limit) {
       // Limit bekannt: Nachrichten gleichmäßig über die Stunde verteilen, statt loszupreschen –
       // so ist das Kontingent nie auf einen Schlag leer und die Warteschlange läuft durchgehend.
-      const evenly = (60 * 60 * 1000) / Math.max(1, limit * SEND_SHARE);
+      // Was der Abfrage-Modus gerade nicht braucht, steht den DMs zur Verfügung.
+      const allCalls = this.client.callsLastHour ? this.client.callsLastHour(now) : this.sendsLastHour(now);
+      const others = Math.max(0, allCalls - this.sendsLastHour(now));
+      const budget = Math.min(limit * TOTAL_SHARE, Math.max(limit * MIN_SEND_SHARE, limit * TOTAL_SHARE - others));
+      const evenly = (60 * 60 * 1000) / Math.max(1, budget);
       const count = queued ?? this.store.countDueJobs(now);
       const quiet = (percent === null || percent < 30) && count <= SMALL_QUEUE;
       interval = quiet ? 0 : evenly;
@@ -143,6 +155,7 @@ class Worker {
     const wait = this.lastCallAt + this.minIntervalMs - this.now();
     if (wait > 0 && wait <= 10000) await sleep(wait);
     this.lastCallAt = this.now();
+    this.sendLog.push(this.lastCallAt);
   }
 
   async process(job) {
