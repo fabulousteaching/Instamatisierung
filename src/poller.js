@@ -25,6 +25,13 @@ function flattenComments(comments) {
   return out;
 }
 
+/** Spätestens so oft werden Kommentare eines Beitrags neu geladen, auch wenn sich die Anzahl nicht geändert hat. */
+const FULL_REFRESH_MS = 15 * 60 * 1000;
+/** Ab dieser Auslastung (Prozent des Instagram-Limits) wird seltener abgefragt … */
+const USAGE_SLOW_PERCENT = 50;
+/** … und ab dieser gar nicht mehr – damit genug Kontingent für DMs und Antworten bleibt. */
+const USAGE_STOP_PERCENT = 80;
+
 class Poller {
   constructor({ store, client, intervalMs, mediaCount = 5, logger = console, now = () => Date.now() }) {
     this.store = store;
@@ -35,6 +42,10 @@ class Poller {
     this.now = now;
     this.timer = null;
     this.busy = false;
+    this.media = new Map(); // Beitrags-ID -> { count, fetchedAt }
+    this.slowCounter = 0;
+    this.lastSkipLog = 0;
+    this.lastRun = null;
   }
 
   start() {
@@ -50,21 +61,65 @@ class Poller {
     this.timer = null;
   }
 
-  /** Welche Beiträge abgefragt werden: die neuesten + alle, die in einer aktiven Automation ausgewählt sind. */
-  async mediaToCheck() {
-    const recent = await this.client.listMedia(this.mediaCount);
-    const ids = new Map();
-    for (const m of recent) {
-      if (m.comments_count !== 0) ids.set(m.id, m);
-    }
-    for (const rule of this.store.listEnabledRules()) {
-      for (const id of rule.media_ids) if (!ids.has(id)) ids.set(id, { id });
-    }
-    return [...ids.keys()];
+  status() {
+    return { last_run: this.lastRun };
   }
 
-  async poll() {
+  /**
+   * Welche Beiträge geprüft werden und wie viele Kommentare sie gerade haben.
+   * Nur Beiträge, für die eine aktive Automation gilt – das spart Anfragen bei Instagram.
+   * @returns {Promise<Map<string, number|null>>}
+   */
+  async mediaToCheck() {
+    const rules = this.store.listEnabledRules();
+    const counts = new Map();
+    if (rules.length === 0) return counts;
+
+    if (rules.some((r) => r.media_ids.length === 0)) {
+      for (const m of await this.client.listMedia(this.mediaCount)) {
+        counts.set(String(m.id), typeof m.comments_count === 'number' ? m.comments_count : null);
+      }
+    }
+    for (const id of new Set(rules.flatMap((r) => r.media_ids))) {
+      if (counts.has(id)) continue;
+      try {
+        counts.set(id, this.client.getCommentCount ? await this.client.getCommentCount(id) : null);
+      } catch (err) {
+        if (err.rateLimited) throw err;
+        this.logger.warn(`Beitrag ${id} nicht abrufbar: ${err}`);
+      }
+    }
+    return counts;
+  }
+
+  /** Müssen die Kommentare dieses Beitrags neu geladen werden? */
+  needsFetch(mediaId, count, now) {
+    if (count === 0) return false;
+    const seen = this.media.get(mediaId);
+    if (!seen || count === null) return true;
+    return count !== seen.count || now - seen.fetchedAt >= FULL_REFRESH_MS;
+  }
+
+  skipBecauseOfLimit(force) {
+    const usage = this.client.usageInfo ? this.client.usageInfo(this.now()) : null;
+    if (!usage) return null;
+    if (usage.percent >= USAGE_STOP_PERCENT) {
+      if (this.now() - this.lastSkipLog > 10 * 60 * 1000) {
+        this.lastSkipLog = this.now();
+        this.logger.warn(`Instagram-Kontingent zu ${Math.round(usage.percent)} % ausgelastet – Abfrage pausiert, DMs haben Vorrang.`);
+      }
+      return 'limit';
+    }
+    if (!force && usage.percent >= USAGE_SLOW_PERCENT && this.slowCounter++ % 3 !== 0) return 'slow';
+    return null;
+  }
+
+  /** @param {{force?: boolean}} [opts] force = alle Beiträge neu laden (Knopf „Jetzt nach neuen Kommentaren schauen“) */
+  async poll({ force = false } = {}) {
     if (this.busy || !this.store.getSetting('access_token')) return { checked: 0, new: 0 };
+    const skipped = this.skipBecauseOfLimit(force);
+    if (skipped) return { checked: 0, new: 0, skipped };
+
     this.busy = true;
     try {
       const now = this.now();
@@ -76,16 +131,27 @@ class Poller {
       const cutoff = Math.max(since, now - MAX_AGE_MS);
       const accountId = this.store.getSetting('ig_user_id');
 
+      let counts;
+      try {
+        counts = await this.mediaToCheck();
+      } catch (err) {
+        if (err.rateLimited) return { checked: 0, new: 0, skipped: 'limit' };
+        throw err;
+      }
+
       let checked = 0;
       let fresh = 0;
-      for (const mediaId of await this.mediaToCheck()) {
+      for (const [mediaId, count] of counts) {
+        if (!force && !this.needsFetch(mediaId, count, now)) continue;
         let comments;
         try {
-          comments = flattenComments(await this.client.listComments(mediaId));
+          comments = flattenComments(await this.client.listComments(mediaId, { since: cutoff }));
         } catch (err) {
           this.logger.warn(`Kommentare für Beitrag ${mediaId} nicht abrufbar: ${err}`);
+          if (err.rateLimited) break;
           continue;
         }
+        this.media.set(mediaId, { count, fetchedAt: now });
         checked++;
         for (const c of comments) {
           const ts = Date.parse(c.timestamp);
@@ -106,6 +172,7 @@ class Poller {
           }
         }
       }
+      this.lastRun = { at: now, checked, new: fresh };
       return { checked, new: fresh };
     } finally {
       this.busy = false;

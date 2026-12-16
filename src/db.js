@@ -201,7 +201,9 @@ function createStore(db) {
           `SELECT c.rule_id AS rule_id,
                   COUNT(DISTINCT c.id) AS matched,
                   COUNT(DISTINCT CASE WHEN j.type = 'reply' AND j.status = 'done' THEN j.id END) AS replies_sent,
-                  COUNT(DISTINCT CASE WHEN j.type = 'dm' AND j.status = 'done' THEN j.id END) AS dms_sent
+                  COUNT(DISTINCT CASE WHEN j.type = 'dm' AND j.status = 'done' THEN j.id END) AS dms_sent,
+                  COUNT(DISTINCT CASE WHEN j.type = 'dm' AND j.status = 'failed' THEN j.id END) AS dms_failed,
+                  COUNT(DISTINCT CASE WHEN j.type = 'dm' AND j.status IN ('pending', 'running') THEN j.id END) AS dms_pending
              FROM comments c
              LEFT JOIN jobs j ON j.comment_id = c.id
             WHERE c.status = 'matched' AND c.rule_id IS NOT NULL
@@ -209,7 +211,15 @@ function createStore(db) {
         )
         .all();
       const stats = {};
-      for (const r of rows) stats[r.rule_id] = { matched: r.matched, replies_sent: r.replies_sent, dms_sent: r.dms_sent };
+      for (const r of rows) {
+        stats[r.rule_id] = {
+          matched: r.matched,
+          replies_sent: r.replies_sent,
+          dms_sent: r.dms_sent,
+          dms_failed: r.dms_failed,
+          dms_pending: r.dms_pending,
+        };
+      }
       return stats;
     },
 
@@ -321,6 +331,15 @@ function createStore(db) {
         )
         .run(runAt, now(), id);
       return info.changes > 0;
+    },
+    listFailedJobs() {
+      return db
+        .prepare(
+          `SELECT j.id, j.type, j.last_error, c.received_at
+             FROM jobs j JOIN comments c ON c.id = j.comment_id
+            WHERE j.status = 'failed' ORDER BY j.id`,
+        )
+        .all();
     },
     /** Jobs, die beim Absturz/Neustart mitten in der Bearbeitung waren, wieder freigeben. */
     resetRunningJobs() {

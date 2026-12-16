@@ -282,6 +282,8 @@ function renderRules() {
             el('span', { text: scope }),
             el('span', { text: actions.join(' + ') }),
             el('span', { text: `📊 ${s.matched}× ausgelöst · ${plural(s.dms_sent, 'DM', 'DMs')} · ${plural(s.replies_sent, 'Antwort', 'Antworten')}` }),
+            s.dms_pending ? el('span', { class: 'muted', text: `⏳ ${s.dms_pending} DM${s.dms_pending === 1 ? '' : 's'} in der Warteschlange` }) : null,
+            s.dms_failed ? el('span', { class: 'error', text: `⚠️ ${s.dms_failed} DM${s.dms_failed === 1 ? '' : 's'} fehlgeschlagen` }) : null,
           ),
         ),
         el(
@@ -540,6 +542,45 @@ function renderStats() {
     [s.jobs.failed, 'Fehlgeschlagen'],
   ];
   for (const [num, lbl] of items) box.append(el('div', { class: 'stat' }, el('div', { class: 'num', text: num }), el('div', { class: 'lbl', text: lbl })));
+  renderLimitNotice();
+}
+
+/** Hinweise, wenn Instagram bremst bzw. Nachrichten wegen des Limits nachgeholt werden können. */
+function renderLimitNotice() {
+  const box = $('#limit-notice');
+  box.replaceChildren();
+  const limits = state.status?.limits;
+  if (!limits) return;
+  if (limits.paused_until && limits.paused_until > Date.now()) {
+    const time = new Date(limits.paused_until).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    box.append(
+      el('div', { class: 'banner banner-info' }, `⏸️ Instagram bremst gerade (zu viele Anfragen). Der Versand macht um ${time} Uhr automatisch weiter – du musst nichts tun.`),
+    );
+  }
+  if (limits.retryable_failed > 0) {
+    const btn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: 'Alle erneut senden' });
+    btn.addEventListener('click', () =>
+      withBusy(btn, async () => {
+        try {
+          const res = await api('POST', '/jobs/retry-failed', {});
+          toast(`${plural(res.count, 'Nachricht wird', 'Nachrichten werden')} nach und nach erneut gesendet`);
+          loadActivity();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      }),
+    );
+    box.append(
+      el(
+        'div',
+        { class: 'banner banner-warn row gap wrap' },
+        el('span', {
+          text: `⚠️ ${plural(limits.retryable_failed, 'Nachricht ist', 'Nachrichten sind')} wegen eines Instagram-Limits fehlgeschlagen und ${limits.retryable_failed === 1 ? 'kann' : 'können'} nachgeholt werden.`,
+        }),
+        btn,
+      ),
+    );
+  }
 }
 
 async function retryJob(job) {
@@ -959,6 +1000,9 @@ async function renderSettings() {
           'Holt neue Kommentare regelmäßig selbst ab – praktisch, solange deine Meta-App noch nicht live ist bzw. keinen „Advanced Access“ für Kommentar-Webhooks hat, und als Absicherung zum Webhook. ' +
           'Einschalten mit der Umgebungsvariable POLL_INTERVAL_SECONDS (z. B. 60).',
       }),
+      s.limits && s.limits.usage_percent !== null
+        ? el('p', { class: 'hint', text: `Aktuelle Auslastung des Instagram-Kontingents: ${Math.round(s.limits.usage_percent)} % (ab 50 % fragt das Tool seltener ab, ab 80 % pausiert es die Abfrage, damit DMs Vorrang haben).` })
+        : null,
       s.polling.enabled && s.polling.since
         ? el('p', { class: 'hint', text: `Berücksichtigt Kommentare ab ${formatDate(s.polling.since)} (ältere bekommen keine nachträglichen Antworten).` })
         : null,

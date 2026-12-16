@@ -4,6 +4,31 @@ const { refreshTokenIfDue } = require('./account');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const MINUTE = 60 * 1000;
+/** Wartezeiten bei "zu viele Anfragen" – verteilt über mehrere Stunden (DMs gehen bis 7 Tage). */
+const RATE_LIMIT_BACKOFF_MIN = [5, 15, 30, 60, 120, 240, 480, 720];
+/** Höchstens so lange werden ALLE Sendungen pausiert, danach wird vorsichtig wieder probiert. */
+const MAX_PAUSE_MS = 30 * MINUTE;
+
+const RATE_LIMIT_ERROR = /Code (4|17|32|613|8000[1-9]|80014)\b|HTTP 429/;
+/** DMs (private Antworten) gehen nur bis 7 Tage nach dem Kommentar – etwas Puffer lassen. */
+const DM_MAX_AGE_MS = 6.5 * 24 * 60 * MINUTE;
+
+/** Fehlgeschlagene Jobs, die wegen eines Instagram-Limits scheiterten und sich noch nachholen lassen. */
+function retryableFailures(store, now = Date.now()) {
+  return store
+    .listFailedJobs()
+    .filter((j) => RATE_LIMIT_ERROR.test(j.last_error || ''))
+    .filter((j) => j.type !== 'dm' || now - j.received_at < DM_MAX_AGE_MS);
+}
+
+/** Plant alle nachholbaren Jobs neu ein – mit Abstand, damit Instagram nicht gleich wieder bremst. */
+function retryRateLimitFailures(store, { now = Date.now(), spacingMs = 15000 } = {}) {
+  const jobs = retryableFailures(store, now);
+  jobs.forEach((j, i) => store.requeueJob(j.id, now + i * spacingMs));
+  return jobs.length;
+}
+
 function errorText(err) {
   return String(err && err.toString ? err.toString() : err).slice(0, 1000);
 }
@@ -23,6 +48,12 @@ class Worker {
     this.lastCallAt = 0;
     this.busy = false;
     this.timers = [];
+    this.pausedUntil = 0;
+  }
+
+  /** Ist der Versand gerade wegen eines Instagram-Limits pausiert? */
+  pauseInfo() {
+    return this.pausedUntil > this.now() ? { paused_until: this.pausedUntil } : null;
   }
 
   start() {
@@ -45,7 +76,7 @@ class Worker {
     let processed = 0;
     try {
       let job;
-      while ((job = this.store.claimNextJob(this.now()))) {
+      while (this.pausedUntil <= this.now() && (job = this.store.claimNextJob(this.now()))) {
         await this.process(job);
         processed++;
       }
@@ -67,6 +98,23 @@ class Worker {
       this.store.completeJob(job.id, result);
     } catch (err) {
       const message = errorText(err);
+      if (err && err.rateLimited) {
+        // Instagram bremst: lange warten statt schnell aufzugeben, und solange alles pausieren.
+        const base = RATE_LIMIT_BACKOFF_MIN[Math.min(job.attempts - 1, RATE_LIMIT_BACKOFF_MIN.length - 1)] * MINUTE;
+        const delay = Math.max(base, (err.regainMinutes || 0) * MINUTE);
+        this.pausedUntil = this.now() + Math.min(delay, MAX_PAUSE_MS);
+        if (job.attempts < RATE_LIMIT_BACKOFF_MIN.length) {
+          this.store.retryJob(job.id, message, this.now() + delay);
+          this.logger.warn(
+            `Instagram-Limit erreicht – Job ${job.id} (${job.type}) wird in ${Math.round(delay / MINUTE)} Min. erneut versucht. ` +
+              `Versand pausiert bis ${new Date(this.pausedUntil).toLocaleTimeString('de-DE')}.`,
+          );
+        } else {
+          this.store.failJob(job.id, message);
+          this.logger.warn(`Job ${job.id} (${job.type}) nach ${job.attempts} Versuchen aufgegeben: ${message}`);
+        }
+        return;
+      }
       if (err && err.transient && job.attempts < this.maxAttempts) {
         const backoff = 30000 * 2 ** (job.attempts - 1);
         this.store.retryJob(job.id, message, this.now() + backoff);
@@ -106,4 +154,4 @@ class Worker {
   }
 }
 
-module.exports = { Worker };
+module.exports = { Worker, retryableFailures, retryRateLimitFailures };

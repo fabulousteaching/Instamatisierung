@@ -21,16 +21,60 @@
 // (Rate-Limits, temporäre Störungen).
 const TRANSIENT_CODES = new Set([1, 2, 4, 17, 32, 341, 368, 613]);
 
+// Fehlercodes für "zu viele Anfragen" (App-, Nutzer- und Business-Limits).
+// Hier lohnt sich ein erneuter Versuch erst nach längerer Wartezeit.
+const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80001, 80002, 80003, 80004, 80005, 80006, 80008, 80009, 80014]);
+
+/** Wie lange eine gemessene Auslastung als aktuell gilt. */
+const USAGE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Liest die Auslastungs-Angaben, die Meta bei jeder Antwort mitschickt
+ * (X-App-Usage bzw. X-Business-Use-Case-Usage, Werte in Prozent des Limits).
+ */
+function parseUsageHeaders(headers) {
+  if (!headers || typeof headers.get !== 'function') return null;
+  let percent = null;
+  let regainMinutes = 0;
+  const bump = (entry) => {
+    if (!entry || typeof entry !== 'object') return;
+    for (const key of ['call_count', 'total_cputime', 'total_time']) {
+      const v = Number(entry[key]);
+      if (Number.isFinite(v)) percent = Math.max(percent ?? 0, v);
+    }
+    const regain = Number(entry.estimated_time_to_regain_access);
+    if (Number.isFinite(regain)) regainMinutes = Math.max(regainMinutes, regain);
+  };
+  try {
+    const app = headers.get('x-app-usage');
+    if (app) bump(JSON.parse(app));
+  } catch {
+    /* ignorieren */
+  }
+  try {
+    const buc = headers.get('x-business-use-case-usage');
+    if (buc) for (const list of Object.values(JSON.parse(buc))) for (const e of [].concat(list)) bump(e);
+  } catch {
+    /* ignorieren */
+  }
+  return percent === null ? null : { percent, regainMinutes };
+}
+
 const IG_USER_FIELDS = 'id,username,name,profile_picture_url';
 
 class GraphApiError extends Error {
-  constructor(message, { status = 0, code = null, subcode = null, transient = false, fbtraceId = null } = {}) {
+  constructor(
+    message,
+    { status = 0, code = null, subcode = null, transient = false, rateLimited = false, regainMinutes = 0, fbtraceId = null } = {},
+  ) {
     super(message);
     this.name = 'GraphApiError';
     this.status = status;
     this.code = code;
     this.subcode = subcode;
-    this.transient = transient;
+    this.transient = transient || rateLimited;
+    this.rateLimited = rateLimited;
+    this.regainMinutes = regainMinutes;
     this.fbtraceId = fbtraceId;
   }
 
@@ -76,6 +120,27 @@ class InstagramClient {
     this.getAccountId = getAccountId;
     this.fetch = fetchImpl;
     this.timeoutMs = timeoutMs;
+    this.usage = null; // { percent, regainMinutes, at }
+  }
+
+  /** Letzte gemessene Auslastung des Instagram-Kontingents (Prozent), oder null, wenn unbekannt/veraltet. */
+  usageInfo(now = Date.now()) {
+    if (!this.usage || now - this.usage.at > USAGE_TTL_MS) return null;
+    // Nach Ablauf der angekündigten Wartezeit gilt das Limit als wieder frei.
+    if (this.usage.limitedUntil && now >= this.usage.limitedUntil) return null;
+    return this.usage;
+  }
+
+  recordUsage(usage, { limited = false, now = Date.now() } = {}) {
+    if (!usage && !limited) return;
+    const percent = limited ? 100 : usage.percent;
+    const regainMinutes = usage?.regainMinutes || (limited ? 15 : 0);
+    this.usage = {
+      percent,
+      regainMinutes,
+      at: now,
+      limitedUntil: limited ? now + regainMinutes * 60000 : null,
+    };
   }
 
   mode() {
@@ -118,6 +183,7 @@ class InstagramClient {
       throw new GraphApiError(`Netzwerkfehler: ${err.message}`, { transient: true });
     }
 
+    const usage = parseUsageHeaders(res.headers);
     const text = await res.text();
     let body = null;
     try {
@@ -129,15 +195,21 @@ class InstagramClient {
     if (!res.ok || (body && body.error)) {
       const e = (body && body.error) || {};
       const code = typeof e.code === 'number' ? e.code : null;
-      const transient = res.status >= 500 || res.status === 429 || e.is_transient === true || TRANSIENT_CODES.has(code);
+      const rateLimited = RATE_LIMIT_CODES.has(code) || res.status === 429;
+      const transient = res.status >= 500 || e.is_transient === true || TRANSIENT_CODES.has(code);
+      if (rateLimited) this.recordUsage(usage, { limited: true });
+      else this.recordUsage(usage);
       throw new GraphApiError(e.error_user_msg || e.message || `HTTP ${res.status}`, {
         status: res.status,
         code,
         subcode: e.error_subcode ?? null,
         transient,
+        rateLimited,
+        regainMinutes: rateLimited ? this.usage.regainMinutes : 0,
         fbtraceId: e.fbtrace_id ?? null,
       });
     }
+    this.recordUsage(usage);
     return body;
   }
 
@@ -202,13 +274,35 @@ class InstagramClient {
     return body?.data ?? [];
   }
 
-  /** Kommentare (inkl. Antworten im Thread) eines Beitrags – für den Abfrage-Modus. */
-  async listComments(mediaId, limit = 50) {
+  /** Anzahl der Kommentare eines Beitrags (1 günstige Anfrage). */
+  async getCommentCount(mediaId) {
+    const body = await this.request('GET', `/${encodeURIComponent(mediaId)}`, { query: { fields: 'comments_count' } });
+    return typeof body?.comments_count === 'number' ? body.comments_count : null;
+  }
+
+  /**
+   * Kommentare (inkl. Antworten im Thread) eines Beitrags – für den Abfrage-Modus.
+   * Lädt bei Bedarf weitere Seiten, bis Kommentare älter als `since` erreicht sind
+   * (höchstens `maxPages` Seiten).
+   */
+  async listComments(mediaId, { limit = 50, since = 0, maxPages = 5 } = {}) {
     const fields = 'id,text,timestamp,username,from,parent_id';
-    const body = await this.request('GET', `/${encodeURIComponent(mediaId)}/comments`, {
-      query: { fields: `${fields},replies.limit(50){${fields}}`, limit },
-    });
-    return body?.data ?? [];
+    const all = [];
+    let after;
+    for (let page = 0; page < maxPages; page++) {
+      const body = await this.request('GET', `/${encodeURIComponent(mediaId)}/comments`, {
+        query: { fields: `${fields},replies.limit(50){${fields}}`, limit, after },
+      });
+      const data = body?.data ?? [];
+      all.push(...data);
+      after = body?.paging?.cursors?.after;
+      if (!body?.paging?.next || !after || data.length === 0) break;
+      // Neueste zuerst sortiert und schon bei älteren Kommentaren angekommen? Dann reicht es.
+      const times = data.map((c) => Date.parse(c.timestamp)).filter(Number.isFinite);
+      const newestFirst = times.length < 2 || times[0] >= times[times.length - 1];
+      if (newestFirst && Math.min(...times) < since) break;
+    }
+    return all;
   }
 
   /** Öffentliche Antwort unter einen Kommentar. */
@@ -266,4 +360,4 @@ class InstagramClient {
   }
 }
 
-module.exports = { InstagramClient, GraphApiError, detectMode };
+module.exports = { InstagramClient, GraphApiError, detectMode, parseUsageHeaders, RATE_LIMIT_CODES };

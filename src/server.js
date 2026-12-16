@@ -21,7 +21,7 @@ const {
   accountStatus,
 } = require('./account');
 const { oauthSettings, saveOAuthSettings, buildLoginUrl, parseRedirectInput, completeLogin } = require('./oauth');
-const { Worker } = require('./worker');
+const { Worker, retryableFailures, retryRateLimitFailures } = require('./worker');
 const { Poller } = require('./poller');
 const {
   COOKIE_NAME,
@@ -47,7 +47,7 @@ function parseId(value) {
   return id;
 }
 
-function createApp({ config, store, client, poller = null, logger = console }) {
+function createApp({ config, store, client, poller = null, worker = null, logger = console }) {
   const app = express();
   const limiter = new LoginLimiter();
 
@@ -180,6 +180,11 @@ function createApp({ config, store, client, poller = null, logger = console }) {
         since: Number(store.getSetting('poll_since')) || null,
       },
       jobs: store.jobCounts(),
+      limits: {
+        usage_percent: client.usageInfo?.()?.percent ?? null,
+        paused_until: worker?.pauseInfo?.()?.paused_until ?? null,
+        retryable_failed: retryableFailures(store).length,
+      },
       comments_total: store.countComments(),
       graph_version: config.graphVersion,
     });
@@ -224,6 +229,10 @@ function createApp({ config, store, client, poller = null, logger = console }) {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 50, 1), 200);
     const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
     res.json({ items: store.listComments({ limit, offset }), total: store.countComments() });
+  });
+
+  api.post('/jobs/retry-failed', (req, res) => {
+    res.json({ ok: true, count: retryRateLimitFailures(store) });
   });
 
   api.post('/jobs/:id/retry', (req, res) => {
@@ -301,7 +310,7 @@ function createApp({ config, store, client, poller = null, logger = console }) {
   api.post('/poll-now', async (req, res) => {
     if (!poller) throw new HttpError(400, 'Abfrage-Modus ist nicht aktiv (POLL_INTERVAL_SECONDS).');
     try {
-      res.json({ ok: true, ...(await poller.poll()) });
+      res.json({ ok: true, ...(await poller.poll({ force: true })) });
     } catch (err) {
       throw new HttpError(502, `Abfrage fehlgeschlagen: ${err.message}`);
     }
@@ -443,7 +452,7 @@ async function main() {
       : null;
   poller?.start();
 
-  const app = createApp({ config, store, client, poller });
+  const app = createApp({ config, store, client, poller, worker });
   const server = app.listen(config.port, () => {
     console.log(`Instamatisierung läuft – Dashboard: http://localhost:${config.port}`);
     const lan = Object.values(os.networkInterfaces())

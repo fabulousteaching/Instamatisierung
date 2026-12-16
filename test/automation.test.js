@@ -217,7 +217,7 @@ test('Abfrage-Modus: nur neue Kommentare, Antworten im Thread, keine Duplikate',
   ];
   const client = {
     listMedia: async () => [
-      { id: 'm1', comments_count: 3 },
+      { id: 'm1', comments_count: comments.length },
       { id: 'm2', comments_count: 0 },
     ],
     listComments: async (mediaId) => {
@@ -239,7 +239,8 @@ test('Abfrage-Modus: nur neue Kommentare, Antworten im Thread, keine Duplikate',
   });
   now += 60000;
   assert.deepEqual(await poller.poll(), { checked: 1, new: 2 });
-  assert.deepEqual(await poller.poll(), { checked: 1, new: 0 });
+  // Anzahl unverändert -> Kommentare werden nicht erneut geladen (spart Anfragen)
+  assert.deepEqual(await poller.poll(), { checked: 0, new: 0 });
 
   const items = store.listComments();
   assert.equal(items.find((c) => c.id === 'neu').status, 'matched');
