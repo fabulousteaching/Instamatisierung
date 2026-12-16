@@ -248,3 +248,25 @@ test('Abfrage-Modus: nur neue Kommentare, Antworten im Thread, keine Duplikate',
   assert.equal(items.find((c) => c.id === 'antwort').parent_id, 'neu');
   assert.equal(store.jobCounts().pending, 2);
 });
+
+test('Geänderter Link gilt auch für Nachrichten, die schon in der Warteschlange stehen', async () => {
+  const { store, rule } = setup();
+  handleComment(store, comment(), { now: 0 });
+  // Link nachträglich ändern
+  store.updateRule(rule.id, { ...store.getRule(rule.id), dm_button_url: 'https://example.com/NEU', dm_text: 'Hi {username}! Neuer Link' });
+  const client = new FakeClient();
+  const worker = new Worker({ store, client, minIntervalMs: 0, logger: silent, now: () => 60_000 });
+  await worker.tick();
+  const dm = client.calls.find((c) => c.type === 'dm');
+  assert.deepEqual(dm.payload, { text: 'Hi anna! Neuer Link', button: { title: 'Zum Guide', url: 'https://example.com/NEU' } });
+});
+
+test('Wird die Automation gelöscht, geht die wartende Nachricht mit dem gespeicherten Inhalt raus', async () => {
+  const { store, rule } = setup();
+  handleComment(store, comment(), { now: 0 });
+  store.deleteRule(rule.id);
+  const client = new FakeClient();
+  const worker = new Worker({ store, client, minIntervalMs: 0, logger: silent, now: () => 60_000 });
+  await worker.tick();
+  assert.equal(client.calls.find((c) => c.type === 'dm').payload.button.url, 'https://example.com/guide');
+});

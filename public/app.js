@@ -523,9 +523,17 @@ form.addEventListener('submit', async (e) => {
   }
 
   try {
-    if (state.editingId) await api('PUT', `/rules/${state.editingId}`, payload);
-    else await api('POST', '/rules', payload);
-    toast('Automation gespeichert ✓');
+    if (state.editingId) {
+      const saved = await api('PUT', `/rules/${state.editingId}`, payload);
+      toast(
+        saved.pending_updated > 0
+          ? `Gespeichert ✓ – auch die ${saved.pending_updated} wartenden Nachrichten verwenden jetzt den neuen Text und Link.`
+          : 'Automation gespeichert ✓',
+      );
+    } else {
+      await api('POST', '/rules', payload);
+      toast('Automation gespeichert ✓');
+    }
     showTab('rules');
   } catch (err) {
     showErrors(err.details && err.details.length ? err.details : [err.message]);

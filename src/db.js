@@ -263,6 +263,12 @@ function createStore(db) {
     hasComment(id) {
       return !!db.prepare('SELECT 1 FROM comments WHERE id = ?').get(id);
     },
+    getComment(id) {
+      return db.prepare('SELECT id, from_username, text, media_id FROM comments WHERE id = ?').get(id) || null;
+    },
+    countPendingJobsForRule(ruleId) {
+      return db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE rule_id = ? AND status IN ('pending', 'running')`).get(ruleId).n;
+    },
     hasUserTriggeredRule(ruleId, fromId) {
       if (!fromId) return false;
       return !!db

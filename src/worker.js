@@ -1,6 +1,7 @@
 'use strict';
 
 const { refreshTokenIfDue } = require('./account');
+const { buildActions } = require('./matcher');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -314,8 +315,22 @@ class Worker {
     }
   }
 
+  /**
+   * Inhalt der Nachricht mit dem AKTUELLEN Text/Link der Automation – so gelten Änderungen an der
+   * Automation auch für Nachrichten, die schon in der Warteschlange stehen. Gibt es die Automation
+   * oder diese Aktion nicht mehr, wird der beim Einreihen gespeicherte Inhalt verwendet.
+   */
+  currentPayload(job) {
+    if (!job.rule_id || !this.store.getRule) return job.payload;
+    const rule = this.store.getRule(job.rule_id);
+    const comment = this.store.getComment ? this.store.getComment(job.comment_id) : null;
+    if (!rule || !comment) return job.payload;
+    const actions = buildActions(rule, comment);
+    return (job.type === 'dm' ? actions.dm : actions.reply) || job.payload;
+  }
+
   async execute(job, lane = this.primary) {
-    const { payload } = job;
+    const payload = this.currentPayload(job);
     const { client } = lane;
     if (job.type === 'reply') {
       await this.throttle(lane);

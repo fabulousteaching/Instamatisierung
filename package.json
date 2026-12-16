@@ -1,6 +1,6 @@
 {
   "name": "instamatisierung",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Automatische Antworten auf Instagram-Kommentare (öffentliche Antwort + DM), ähnlich wie ManyChat.",
   "main": "src/server.js",
   "type": "commonjs",

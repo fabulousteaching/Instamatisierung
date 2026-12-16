@@ -240,7 +240,8 @@ function createApp({ config, store, client, client2 = null, poller = null, worke
     if (errors.length) throw new HttpError(400, errors[0], errors);
     const updated = store.updateRule(id, rule);
     if (!updated) throw new HttpError(404, 'Automation nicht gefunden.');
-    res.json(updated);
+    // Wartende Nachrichten werden beim Versenden mit dem neuen Text/Link gebaut.
+    res.json({ ...updated, pending_updated: store.countPendingJobsForRule(id) });
   });
 
   api.delete('/rules/:id', (req, res) => {

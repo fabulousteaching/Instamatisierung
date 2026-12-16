@@ -1,8 +1,9 @@
 {
-  "version": "2.0.1",
+  "version": "2.0.2",
   "date": "2026-12-16",
   "notes": [
-    "Schneller nach Updates und Neustarts: Das Tool merkt sich jetzt, was es über dein Instagram-Limit gelernt hat. Bisher war es nach jedem Neustart rund eine Stunde lang übervorsichtig (in der Nachstellung nur etwa die Hälfte der DMs).",
-    "Reiter Aktivität: zeigt jetzt das aktuelle Tempo („1 Nachricht alle … s“), das geschätzte Limit und wie oft Instagram gebremst hat – je App."
+    "Änderst du Text oder Link einer Automation, gilt das jetzt auch für alle Nachrichten, die schon in der Warteschlange stehen – sie werden erst beim Versenden zusammengebaut.",
+    "Nach dem Speichern zeigt das Tool, wie viele wartende Nachrichten den neuen Text bekommen.",
+    "Enthält alle Verbesserungen aus 2.0.1 (schneller nach Updates, Tempo-Anzeige)."
   ]
 }
