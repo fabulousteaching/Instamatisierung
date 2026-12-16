@@ -16,9 +16,9 @@ const MAX_RETRY_AGE_MS = 6.5 * 24 * 60 * MINUTE;
  * so läuft die Warteschlange durchgehend weiter, statt in eine lange Sperre zu laufen.
  */
 /** Diesen Anteil des Stundenlimits nutzen alle Anfragen zusammen höchstens (Rest: Sicherheitspuffer). */
-const TOTAL_SHARE = 0.9;
+const TOTAL_SHARE = 0.97;
 /** Mindestens diesen Anteil bekommen DMs und Antworten – auch wenn der Abfrage-Modus viel braucht. */
-const MIN_SEND_SHARE = 0.5;
+const MIN_SEND_SHARE = 0.6;
 /** Bis zu so vielen fälligen Nachrichten wird bei geringer Auslastung sofort gesendet (kein Warten bei wenig Betrieb). */
 const SMALL_QUEUE = 10;
 const MAX_INTERVAL_MS = 5 * 60 * 1000;

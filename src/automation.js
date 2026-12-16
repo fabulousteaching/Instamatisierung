@@ -5,7 +5,7 @@ const { findMatchingRule, buildActions } = require('./matcher');
 /** Abstand zwischen DM und öffentlicher Antwort, damit es natürlicher wirkt. */
 const REPLY_GAP_MS = 3000;
 /** Ab so vielen wartenden Nachrichten gilt es als "viel Andrang". */
-const BUSY_THRESHOLD = 30;
+const BUSY_THRESHOLD = 15;
 
 function jitter(ms, random) {
   // ±25 % Zufall, damit nicht jede Antwort exakt gleich schnell kommt

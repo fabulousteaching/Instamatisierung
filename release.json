@@ -1,9 +1,10 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "date": "2026-12-16",
   "notes": [
-    "Bis zu 74 % mehr DMs, falls deine DMs einen Button haben: Lehnt Instagram den Button ab, merkt sich das Tool das und schickt den Link direkt als Text – statt jede DM zweimal zu versuchen.",
-    "Das Tool tastet sich an ein höheres Instagram-Limit heran, wenn Meta keine Auslastungs-Angaben mitschickt (bremst Instagram, geht es sofort zurück).",
-    "Neu im Reiter Aktivität: Übersicht der letzten Stunde – wie viele DMs, Antworten und Abfragen, wie oft Instagram gebremst hat und welches Limit das Tool geschätzt hat."
+    "Maximal-Modus: Das Tool nutzt jetzt 97 % des Instagram-Kontingents (vorher 90 %).",
+    "Bei sehr langer Warteschlange (ab 300) wird nur noch alle 10 Minuten nach neuen Kommentaren geschaut – mehr Kontingent für DMs.",
+    "Öffentliche Antworten fallen schon ab 15 wartenden Nachrichten weg (vorher 30), wenn „Bei viel Andrang nur die DM schicken“ an ist.",
+    "Ohne Angaben von Meta tastet sich das Tool schneller an ein höheres Limit heran."
   ]
 }

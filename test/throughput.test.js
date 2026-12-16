@@ -30,10 +30,10 @@ const comment = (i) => ({ id: `c${i}`, account_id: '1000', text: 'Einmaleins', f
 
 test('Bei viel Andrang nur DM (wenn eingestellt), sonst DM + Antwort', () => {
   const store = setup();
-  for (let i = 0; i < 15; i++) handleComment(store, comment(i));
-  assert.equal(store.jobCounts().pending, 30, '15 Kommentare = 15 DMs + 15 Antworten');
+  for (let i = 0; i < 8; i++) handleComment(store, comment(i));
+  assert.equal(store.jobCounts().pending, 16, '8 Kommentare = 8 DMs + 8 Antworten');
   const busy = handleComment(store, comment(99));
-  assert.equal(busy.jobs.length, 1, 'ab 30 wartenden nur noch die DM');
+  assert.equal(busy.jobs.length, 1, 'ab 15 wartenden nur noch die DM');
   assert.match(store.listComments({ limit: 100 }).find((c) => c.id === 'c99').note, /Antwort ausgelassen/);
 
   const store2 = setup({ quiet: false });
@@ -150,7 +150,7 @@ test('Freies Kontingent geht an die DMs', () => {
   others = 10;
   const quietPolling = worker.currentIntervalMs(100);
   assert.ok(quietPolling < busyPolling, 'weniger Abfragen -> schnellere DMs');
-  assert.equal(Math.round(quietPolling / 1000), Math.round(3600 / 170), 'bei 10 anderen Anfragen: 170 DMs pro Stunde möglich');
+  assert.equal(Math.round(quietPolling / 1000), Math.round(3600 / 184), 'bei 10 anderen Anfragen: 184 DMs pro Stunde möglich (97 % von 200 minus 10)');
 });
 
 test('Lehnt Instagram Buttons ab, wird danach direkt Text mit Link gesendet (1 statt 2 Anfragen)', async () => {
@@ -210,16 +210,16 @@ test('Ohne Angaben von Meta tastet sich das Tool an ein höheres Limit heran', (
   let now = Date.now();
   const client = new InstagramClient({ version: 'v25.0', getToken: () => 'IGAA', now: () => now });
   client.considerRaisingLimit(200, now);
-  assert.equal(client.estimatedHourlyLimit(), 230, '+15 %');
+  assert.equal(client.estimatedHourlyLimit(), 240, '+20 %');
   client.considerRaisingLimit(200, now + 60 * 1000);
-  assert.equal(client.estimatedHourlyLimit(), 230, 'nicht öfter als alle 15 Min.');
-  now += 16 * 60 * 1000;
+  assert.equal(client.estimatedHourlyLimit(), 240, 'nicht öfter als alle 10 Min.');
+  now += 11 * 60 * 1000;
   client.considerRaisingLimit(200, now);
-  assert.equal(client.estimatedHourlyLimit(), 265);
+  assert.equal(client.estimatedHourlyLimit(), 288);
   now += 16 * 60 * 1000;
   client.lastHeaderAt = now - 60 * 1000; // Meta hat vor 1 Min. Angaben geliefert -> genau rechnen statt tasten
   client.considerRaisingLimit(200, now);
-  assert.equal(client.estimatedHourlyLimit(), 265);
+  assert.equal(client.estimatedHourlyLimit(), 288);
 });
 
 test('Übersicht der letzten Stunde zählt Anfragen nach Art', async () => {

@@ -157,10 +157,10 @@ class InstagramClient {
    * Bremst Instagram, lernt das Tool die Grenze sofort neu (learnLimit).
    */
   considerRaisingLimit(defaultLimit, now = this.now()) {
-    const quietFor = 15 * 60 * 1000;
+    const quietFor = 10 * 60 * 1000;
     if (now - this.lastHeaderAt < USAGE_TTL_MS) return; // Meta liefert Angaben – dann wird genau gerechnet
     if (now - this.lastLimitHitAt < quietFor || now - this.lastProbeAt < quietFor) return;
-    this.limitEstimate = Math.round((this.limitEstimate || defaultLimit) * 1.15);
+    this.limitEstimate = Math.round((this.limitEstimate || defaultLimit) * 1.2);
     this.lastProbeAt = now;
   }
 

@@ -38,7 +38,8 @@ const USAGE_STOP_PERCENT = 100;
  * eine Abfrage holt bis zu 50 neue auf einmal. So bleibt mehr Kontingent für die DMs.
  */
 const BACKLOG_STEPS = [
-  [100, 5], // ab 100 wartenden Nachrichten: alle 5 Abfrage-Takte (bei 60 s = alle 5 Min.)
+  [300, 10], // ab 300 wartenden Nachrichten: alle 10 Abfrage-Takte (bei 60 s = alle 10 Min.)
+  [100, 5], // ab 100: alle 5 Takte
   [30, 3], // ab 30: alle 3 Takte
 ];
 
