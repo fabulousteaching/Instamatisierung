@@ -35,7 +35,7 @@ if [ ! -f "$TMP/package.json" ] || [ ! -d "$TMP/src" ]; then
 fi
 
 echo "→ Ersetze Programmdateien (.env und data bleiben unverändert) …"
-for item in src public scripts package.json package-lock.json README.md ANLEITUNG.md .env.example Dockerfile; do
+for item in src public scripts package.json package-lock.json release.json README.md ANLEITUNG.md .env.example Dockerfile; do
   if [ -e "$TMP/$item" ]; then
     rm -rf "${APP_DIR:?}/$item"
     cp -R "$TMP/$item" "$APP_DIR/$item"

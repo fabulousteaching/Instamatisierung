@@ -126,6 +126,17 @@ async function showApp() {
   $('#app-view').classList.remove('hidden');
   await loadStatus();
   showTab('rules');
+  checkForUpdate();
+}
+
+async function checkForUpdate(force = false) {
+  try {
+    state.update = await api('GET', `/update/check${force ? '?force=1' : ''}`);
+  } catch {
+    state.update = null;
+  }
+  renderBanner();
+  return state.update;
 }
 
 $('#login-form').addEventListener('submit', async (e) => {
@@ -204,6 +215,14 @@ function renderBanner() {
     if (!s.webhook.verify_token_set) problems.push('IG_VERIFY_TOKEN fehlt');
   }
   if (s.account.token_refresh_error) problems.push('Token-Verlängerung fehlgeschlagen');
+  if (state.update?.update_available) {
+    const upd = el('a', { href: '#', text: 'Ansehen & installieren →' });
+    upd.addEventListener('click', (e) => {
+      e.preventDefault();
+      showTab('settings');
+    });
+    banner.append(el('div', { class: 'banner banner-info' }, `🆕 Neue Version ${state.update.latest} verfügbar. `, upd));
+  }
   if (problems.length === 0) return;
   const link = el('a', { href: '#', text: 'Zu den Einstellungen →' });
   link.addEventListener('click', (e) => {
@@ -1010,6 +1029,9 @@ async function renderSettings() {
     ),
   );
 
+  // --- Updates ---
+  box.append(renderUpdateCard());
+
   // --- Anleitung ---
   box.append(
     el(
@@ -1029,6 +1051,89 @@ async function renderSettings() {
       el('p', { class: 'hint', text: `Graph-API-Version: ${s.graph_version} · Ausführliche Anleitung: README.md` }),
     ),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+function renderUpdateCard() {
+  const card = el('div', { class: 'card', id: 'update-card' });
+  const fill = () => {
+    const u = state.update;
+    card.replaceChildren(el('h2', { text: 'Updates' }));
+    if (!u) {
+      card.append(el('p', { class: 'hint', text: 'Noch nicht geprüft.' }));
+    } else {
+      card.append(el('p', {}, 'Installierte Version: ', el('strong', { text: u.current })));
+      if (u.error) card.append(el('p', { class: 'error', text: u.error }));
+      else if (!u.update_available) card.append(el('p', { class: 'hint', text: '✓ Du hast die neueste Version.' }));
+      else {
+        card.append(
+          el('p', {}, '🆕 Neue Version ', el('strong', { text: u.latest }), u.date ? ` vom ${new Date(u.date).toLocaleDateString('de-DE')}` : '', ':'),
+          el('ul', { class: 'notes' }, u.notes.map((n) => el('li', { text: n }))),
+        );
+        if (u.can_self_update) {
+          const installBtn = el('button', { class: 'btn btn-primary', type: 'button', text: 'Jetzt aktualisieren' });
+          installBtn.addEventListener('click', () => installUpdate(installBtn, card));
+          card.append(installBtn);
+        } else {
+          card.append(el('p', { class: 'hint', text: 'Auf Windows bitte die neue Version als ZIP herunterladen (Anleitung „Tool aktualisieren“).' }));
+        }
+      }
+    }
+    const checkBtn = el('button', { class: 'btn btn-sm', type: 'button', text: 'Nach Updates suchen' });
+    checkBtn.addEventListener('click', () =>
+      withBusy(checkBtn, async () => {
+        await checkForUpdate(true);
+        fill();
+        if (state.update && !state.update.update_available && !state.update.error) toast('Du hast die neueste Version ✓');
+      }),
+    );
+    card.append(el('div', { class: 'row gap wrap' }, checkBtn));
+  };
+  fill();
+  return card;
+}
+
+async function installUpdate(button, card) {
+  if (!confirm('Update jetzt installieren? Das Tool ist dabei ca. eine Minute nicht erreichbar.')) return;
+  button.disabled = true;
+  button.textContent = 'Wird installiert …';
+  const status = el('p', { class: 'hint', text: 'Neue Version wird heruntergeladen und installiert. Bitte warten …' });
+  card.append(status);
+  let res;
+  try {
+    res = await api('POST', '/update/install', {});
+  } catch (err) {
+    button.disabled = false;
+    button.textContent = 'Jetzt aktualisieren';
+    status.textContent = '';
+    toast(err.message, true);
+    return;
+  }
+  if (!res.restarting) {
+    status.textContent = `✓ Version ${res.version} installiert. Jetzt bitte im Infomaniak-Manager auf „Neu starten“ klicken, danach diese Seite neu laden.`;
+    button.remove();
+    return;
+  }
+  status.textContent = '✓ Installiert. Das Tool startet neu …';
+  // Warten, bis die neue Version läuft, dann Seite neu laden.
+  const deadline = Date.now() + 3 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      const health = await (await fetch('/health', { cache: 'no-store' })).json();
+      if (health.version === res.version) {
+        toast(`Aktualisiert auf Version ${res.version} ✓`);
+        setTimeout(() => location.reload(), 800);
+        return;
+      }
+    } catch {
+      /* Server startet gerade neu */
+    }
+  }
+  status.textContent = 'Das Tool braucht ungewöhnlich lange. Bitte im Infomaniak-Manager prüfen und ggf. „Neu starten“ klicken.';
 }
 
 // ---------------------------------------------------------------------------

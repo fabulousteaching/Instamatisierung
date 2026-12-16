@@ -23,6 +23,7 @@ const {
 const { oauthSettings, saveOAuthSettings, buildLoginUrl, parseRedirectInput, completeLogin } = require('./oauth');
 const { Worker, retryableFailures, retryRateLimitFailures } = require('./worker');
 const { Poller } = require('./poller');
+const { Updater } = require('./updater');
 const {
   COOKIE_NAME,
   SESSION_TTL_MS,
@@ -47,7 +48,7 @@ function parseId(value) {
   return id;
 }
 
-function createApp({ config, store, client, poller = null, worker = null, logger = console }) {
+function createApp({ config, store, client, poller = null, worker = null, updater = null, logger = console }) {
   const app = express();
   const limiter = new LoginLimiter();
 
@@ -66,7 +67,7 @@ function createApp({ config, store, client, poller = null, worker = null, logger
     next();
   });
 
-  app.get('/health', (req, res) => res.json({ ok: true }));
+  app.get('/health', (req, res) => res.json({ ok: true, version: updater?.runningVersion ?? null }));
 
   // -------------------------------------------------------------------------
   // Webhook (wird von Meta aufgerufen)
@@ -345,6 +346,21 @@ function createApp({ config, store, client, poller = null, worker = null, logger
     }
   });
 
+  // ----- Updates -----
+  api.get('/update/check', async (req, res) => {
+    if (!updater) throw new HttpError(400, 'Updates sind hier nicht verfügbar.');
+    res.json(await updater.check({ force: req.query.force === '1' }));
+  });
+
+  api.post('/update/install', async (req, res) => {
+    if (!updater) throw new HttpError(400, 'Updates sind hier nicht verfügbar.');
+    try {
+      res.json(await updater.install());
+    } catch (err) {
+      throw new HttpError(500, err.message, err.output ? [err.output] : undefined);
+    }
+  });
+
   api.post('/account/reload', async (req, res) => {
     const token = getAccessToken(store);
     if (!token) throw new HttpError(400, 'Kein Access Token hinterlegt.');
@@ -452,7 +468,8 @@ async function main() {
       : null;
   poller?.start();
 
-  const app = createApp({ config, store, client, poller, worker });
+  const updater = new Updater();
+  const app = createApp({ config, store, client, poller, worker, updater });
   const server = app.listen(config.port, () => {
     console.log(`Instamatisierung läuft – Dashboard: http://localhost:${config.port}`);
     const lan = Object.values(os.networkInterfaces())

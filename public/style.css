@@ -245,3 +245,5 @@ details.hint summary { cursor: pointer; font-weight: 600; }
 details.hint p { margin: 8px 0; }
 h3.step { font-size: 14px; margin: 18px 0 6px; color: var(--primary-dark); }
 .banner-info { background: var(--info-bg); color: #3a3fb0; }
+ul.notes { margin: 6px 0 14px; padding-left: 20px; }
+ul.notes li { margin-bottom: 4px; }

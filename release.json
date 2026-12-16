@@ -1,0 +1,10 @@
+{
+  "version": "1.1.0",
+  "date": "2026-12-16",
+  "notes": [
+    "Instagram-Limit (#4): Das Tool fragt viel sparsamer nach neuen Kommentaren und wartet bei einer Bremse, statt aufzugeben.",
+    "Neuer Knopf „Alle erneut senden“ für DMs, die wegen des Limits fehlgeschlagen sind.",
+    "Auf jeder Automation siehst du jetzt auch fehlgeschlagene und wartende DMs.",
+    "Updates lassen sich ab jetzt direkt im Dashboard installieren (Einstellungen → Updates)."
+  ]
+}

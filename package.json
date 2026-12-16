@@ -1,6 +1,6 @@
 {
   "name": "instamatisierung",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Automatische Antworten auf Instagram-Kommentare (öffentliche Antwort + DM), ähnlich wie ManyChat.",
   "main": "src/server.js",
   "type": "commonjs",
@@ -9,7 +9,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "start": "node scripts/run.js",
     "setup": "node scripts/setup.js",
     "update": "bash scripts/update.sh",
     "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
