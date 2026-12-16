@@ -225,7 +225,11 @@ Hast du ein Infomaniak-Webhosting mit Node.js, kann das Tool dort dauerhaft lauf
 
 Die Dateien liegen dort unter `~/sites/<deine-subdomain>`. Diesen Ordner zeigt der normale Dateimanager nicht an, die **SSH-Konsole** schon.
 
-### Bei Infomaniak aktualisieren (ein Befehl)
+### Bei Infomaniak aktualisieren
+
+**Ab Version 1.1.0 direkt im Dashboard:** Gibt es eine neue Version, erscheint oben der Hinweis **„🆕 Neue Version verfügbar“**. Dann unter **Einstellungen → Updates** auf **„Jetzt aktualisieren“** tippen. Das Tool installiert die neue Version und startet sich nach etwa einer Minute selbst neu. Das geht auch über die Handy-App.
+
+**Einmalig bzw. falls der Knopf nicht klappt, per SSH-Konsole:**
 
 1. Manager → deine Node.js-Website → **SSH-Konsole öffnen**.
 2. Diese Zeile einfügen (Subdomain ggf. anpassen) und **Enter** drücken:
