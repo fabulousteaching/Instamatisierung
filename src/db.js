@@ -295,7 +295,10 @@ function createStore(db) {
     claimNextJob(at = now()) {
       return store.transaction(() => {
         const row = db
-          .prepare(`SELECT * FROM jobs WHERE status = 'pending' AND run_at <= ? ORDER BY run_at ASC, id ASC LIMIT 1`)
+          .prepare(
+            `SELECT * FROM jobs WHERE status = 'pending' AND run_at <= ?
+              ORDER BY CASE type WHEN 'dm' THEN 0 ELSE 1 END, run_at ASC, id ASC LIMIT 1`,
+          )
           .get(at);
         if (!row) return null;
         db.prepare(`UPDATE jobs SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?`).run(

@@ -201,3 +201,18 @@ test('Kommentare werden seitenweise geladen, bis ältere erreicht sind', async (
   assert.deepEqual(comments.map((c) => c.id), ['3', '2', '1']);
   assert.deepEqual(seen, [undefined, 'A'], 'Seite B wird nicht mehr geladen');
 });
+
+test('Warteschlange: DMs vor öffentlichen Antworten', async () => {
+  const store = setup();
+  // Zwei Kommentare; die Antwort auf den ersten wäre zeitlich vor der DM des zweiten dran
+  handleComment(store, comment('c1', '1'), { now: 0, random: () => 0.5 });
+  handleComment(store, comment('c2', '2'), { now: 5000, random: () => 0.5 });
+  const order = [];
+  const client = {
+    sendPrivateReply: async (id) => order.push(`dm:${id}`),
+    replyToComment: async (id) => order.push(`reply:${id}`),
+  };
+  const worker = new Worker({ store, client, minIntervalMs: 0, logger: silent, now: () => 60_000 });
+  await worker.tick();
+  assert.deepEqual(order, ['dm:c1', 'dm:c2', 'reply:c1', 'reply:c2']);
+});

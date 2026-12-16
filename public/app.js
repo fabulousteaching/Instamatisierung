@@ -196,7 +196,12 @@ function renderAccountBadge() {
   badge.replaceChildren();
   const acc = state.status?.account;
   if (acc?.connected && acc.username) {
-    if (acc.profile_picture_url) badge.append(el('img', { src: acc.profile_picture_url, alt: '' }));
+    if (acc.profile_picture_url) {
+      // Instagram-Bildlinks laufen nach einiger Zeit ab -> dann einfach ausblenden
+      const img = el('img', { src: acc.profile_picture_url, alt: '' });
+      img.addEventListener('error', () => img.remove());
+      badge.append(img);
+    }
     badge.append(el('span', { class: 'dot dot-ok' }), el('span', { text: `@${acc.username}` }));
   } else {
     badge.append(el('span', { class: 'dot dot-err' }), el('span', { class: 'muted', text: 'Nicht verbunden' }));

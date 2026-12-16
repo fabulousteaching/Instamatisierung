@@ -1,10 +1,8 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "date": "2026-12-16",
   "notes": [
-    "Instagram-Limit (#4): Das Tool fragt viel sparsamer nach neuen Kommentaren und wartet bei einer Bremse, statt aufzugeben.",
-    "Neuer Knopf „Alle erneut senden“ für DMs, die wegen des Limits fehlgeschlagen sind.",
-    "Auf jeder Automation siehst du jetzt auch fehlgeschlagene und wartende DMs.",
-    "Updates lassen sich ab jetzt direkt im Dashboard installieren (Einstellungen → Updates)."
+    "DMs haben jetzt Vorrang: Bei vielen Kommentaren werden zuerst alle DMs verschickt, die öffentlichen Antworten danach.",
+    "Das kaputte Profilbild-Symbol oben rechts wird ausgeblendet, wenn Instagram den Bild-Link ungültig macht."
   ]
 }
