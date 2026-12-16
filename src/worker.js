@@ -5,10 +5,31 @@ const { refreshTokenIfDue } = require('./account');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const MINUTE = 60 * 1000;
-/** Wartezeiten bei "zu viele Anfragen" – verteilt über mehrere Stunden (DMs gehen bis 7 Tage). */
-const RATE_LIMIT_BACKOFF_MIN = [5, 15, 30, 60, 120, 240, 480, 720];
-/** Höchstens so lange werden ALLE Sendungen pausiert, danach wird vorsichtig wieder probiert. */
-const MAX_PAUSE_MS = 30 * MINUTE;
+/** Kurze Pausen bei "zu viele Anfragen" – je nachdem, wie oft Instagram direkt hintereinander bremst. */
+const LIMIT_PAUSE_MIN = [2, 3, 5, 8, 10];
+/** Bei Limits wird so lange weiter versucht – DMs gehen nur bis 7 Tage nach dem Kommentar. */
+const MAX_RETRY_AGE_MS = 6.5 * 24 * 60 * MINUTE;
+
+/**
+ * Abstand zwischen zwei Sendungen je nach Auslastung des Instagram-Kontingents:
+ * Je voller das Kontingent, desto gleichmäßiger und langsamer wird gesendet –
+ * so läuft die Warteschlange durchgehend weiter, statt in eine lange Sperre zu laufen.
+ */
+/** Anteil des geschätzten Stundenlimits, den DMs und Antworten nutzen dürfen (Rest: Abfrage-Modus, Puffer). */
+const SEND_SHARE = 0.65;
+/** Bis zu so vielen fälligen Nachrichten wird bei geringer Auslastung sofort gesendet (kein Warten bei wenig Betrieb). */
+const SMALL_QUEUE = 10;
+const MAX_INTERVAL_MS = 5 * 60 * 1000;
+/** Annahme, solange das Limit noch nicht gelernt ist (Metas Standard: 200 Anfragen pro Stunde und Nutzer). */
+const DEFAULT_HOURLY_LIMIT = 200;
+
+function pacingMs(percent) {
+  if (percent === null || percent === undefined || percent < 50) return 0;
+  if (percent < 70) return 10 * 1000;
+  if (percent < 85) return 30 * 1000;
+  if (percent < 95) return 60 * 1000;
+  return 120 * 1000;
+}
 
 const RATE_LIMIT_ERROR = /Code (4|17|32|613|8000[1-9]|80014)\b|HTTP 429/;
 /** DMs (private Antworten) gehen nur bis 7 Tage nach dem Kommentar – etwas Puffer lassen. */
@@ -49,6 +70,41 @@ class Worker {
     this.busy = false;
     this.timers = [];
     this.pausedUntil = 0;
+    this.limitStreak = 0;
+  }
+
+  /** Aktueller Abstand zwischen zwei Sendungen (ms), abhängig von der Instagram-Auslastung. */
+  /** @param {number} [queued] Anzahl wartender Nachrichten (Standard: aktuell fällige) */
+  currentIntervalMs(queued) {
+    const now = this.now();
+    const usage = this.client.usageInfo ? this.client.usageInfo(now) : null;
+    const percent = usage ? usage.percent : null;
+    const learned = this.client.estimatedHourlyLimit ? this.client.estimatedHourlyLimit() : null;
+    // Echter Instagram-Client: von Anfang an gleichmäßig senden (mit Standardwert, bis das Limit gelernt ist).
+    const limit = learned || (this.client.estimatedHourlyLimit ? DEFAULT_HOURLY_LIMIT : null);
+    let interval;
+    if (limit) {
+      // Limit bekannt: Nachrichten gleichmäßig über die Stunde verteilen, statt loszupreschen –
+      // so ist das Kontingent nie auf einen Schlag leer und die Warteschlange läuft durchgehend.
+      const evenly = (60 * 60 * 1000) / Math.max(1, limit * SEND_SHARE);
+      const count = queued ?? this.store.countDueJobs(now);
+      const quiet = (percent === null || percent < 30) && count <= SMALL_QUEUE;
+      interval = quiet ? 0 : evenly;
+    } else {
+      interval = pacingMs(percent);
+    }
+    return Math.min(MAX_INTERVAL_MS, Math.max(this.minIntervalMs, interval));
+  }
+
+  /** Darf gerade gesendet werden (keine Pause, genug Abstand zur letzten Sendung)? */
+  canSendNow() {
+    const now = this.now();
+    if (now < this.pausedUntil) return false;
+    // Kontingent (laut Meta bzw. eigener Zählung) praktisch voll? Dann warten, bis wieder Platz ist,
+    // statt Anfragen ins Leere zu schicken – sie würden selbst wieder mitgezählt.
+    const usage = this.client.usageInfo ? this.client.usageInfo(now) : null;
+    if (usage && usage.estimated && usage.percent >= 97) return false;
+    return now >= this.lastCallAt + this.currentIntervalMs();
   }
 
   /** Ist der Versand gerade wegen eines Instagram-Limits pausiert? */
@@ -76,7 +132,7 @@ class Worker {
     let processed = 0;
     try {
       let job;
-      while (this.pausedUntil <= this.now() && (job = this.store.claimNextJob(this.now()))) {
+      while (this.canSendNow() && (job = this.store.claimNextJob(this.now()))) {
         await this.process(job);
         processed++;
       }
@@ -87,31 +143,35 @@ class Worker {
   }
 
   async throttle() {
-    const wait = this.lastCallAt + this.minIntervalMs - Date.now();
-    if (wait > 0) await sleep(wait);
-    this.lastCallAt = Date.now();
+    // Grundabstand zwischen zwei Aufrufen (das Tempo je nach Auslastung regelt canSendNow).
+    const wait = this.lastCallAt + this.minIntervalMs - this.now();
+    if (wait > 0 && wait <= 10000) await sleep(wait);
+    this.lastCallAt = this.now();
   }
 
   async process(job) {
     try {
       const result = await this.execute(job);
       this.store.completeJob(job.id, result);
+      this.limitStreak = 0;
     } catch (err) {
       const message = errorText(err);
       if (err && err.rateLimited) {
-        // Instagram bremst: lange warten statt schnell aufzugeben, und solange alles pausieren.
-        const base = RATE_LIMIT_BACKOFF_MIN[Math.min(job.attempts - 1, RATE_LIMIT_BACKOFF_MIN.length - 1)] * MINUTE;
-        const delay = Math.max(base, (err.regainMinutes || 0) * MINUTE);
-        this.pausedUntil = this.now() + Math.min(delay, MAX_PAUSE_MS);
-        if (job.attempts < RATE_LIMIT_BACKOFF_MIN.length) {
-          this.store.retryJob(job.id, message, this.now() + delay);
+        // Instagram bremst: kurz pausieren, dann gleichmäßig weitersenden. Die Nachricht bleibt vorne
+        // in der Warteschlange und wird so lange versucht, wie sie noch zugestellt werden darf.
+        this.limitStreak++;
+        const base = LIMIT_PAUSE_MIN[Math.min(this.limitStreak - 1, LIMIT_PAUSE_MIN.length - 1)] * MINUTE;
+        const pause = Math.max(base, Math.min((err.regainMinutes || 0) * MINUTE, 60 * MINUTE));
+        const now = this.now();
+        this.pausedUntil = now + pause;
+        if (now - job.created_at < MAX_RETRY_AGE_MS) {
+          this.store.retryJob(job.id, message, now + pause);
           this.logger.warn(
-            `Instagram-Limit erreicht – Job ${job.id} (${job.type}) wird in ${Math.round(delay / MINUTE)} Min. erneut versucht. ` +
-              `Versand pausiert bis ${new Date(this.pausedUntil).toLocaleTimeString('de-DE')}.`,
+            `Instagram bremst – kurze Pause bis ${new Date(this.pausedUntil).toLocaleTimeString('de-DE')}, danach geht es weiter.`,
           );
         } else {
           this.store.failJob(job.id, message);
-          this.logger.warn(`Job ${job.id} (${job.type}) nach ${job.attempts} Versuchen aufgegeben: ${message}`);
+          this.logger.warn(`Job ${job.id} (${job.type}) ist zu alt für einen weiteren Versuch: ${message}`);
         }
         return;
       }
@@ -154,4 +214,4 @@ class Worker {
   }
 }
 
-module.exports = { Worker, retryableFailures, retryRateLimitFailures };
+module.exports = { Worker, retryableFailures, retryRateLimitFailures, pacingMs };

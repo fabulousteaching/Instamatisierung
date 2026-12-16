@@ -27,10 +27,12 @@ function flattenComments(comments) {
 
 /** Spätestens so oft werden Kommentare eines Beitrags neu geladen, auch wenn sich die Anzahl nicht geändert hat. */
 const FULL_REFRESH_MS = 15 * 60 * 1000;
-/** Ab dieser Auslastung (Prozent des Instagram-Limits) wird seltener abgefragt … */
+/** Ab dieser Auslastung (Prozent des Instagram-Limits) wird nur jedes 2. Mal abgefragt … */
 const USAGE_SLOW_PERCENT = 50;
-/** … und ab dieser gar nicht mehr – damit genug Kontingent für DMs und Antworten bleibt. */
-const USAGE_STOP_PERCENT = 80;
+/** … ab dieser nur jedes 5. Mal – damit genug Kontingent für DMs und Antworten bleibt. */
+const USAGE_SLOWER_PERCENT = 80;
+/** Ab dieser (Instagram bremst gerade) gar nicht. */
+const USAGE_STOP_PERCENT = 100;
 
 class Poller {
   constructor({ store, client, intervalMs, mediaCount = 5, logger = console, now = () => Date.now() }) {
@@ -106,11 +108,13 @@ class Poller {
     if (usage.percent >= USAGE_STOP_PERCENT) {
       if (this.now() - this.lastSkipLog > 10 * 60 * 1000) {
         this.lastSkipLog = this.now();
-        this.logger.warn(`Instagram-Kontingent zu ${Math.round(usage.percent)} % ausgelastet – Abfrage pausiert, DMs haben Vorrang.`);
+        this.logger.warn('Instagram bremst gerade – Abfrage kurz pausiert, DMs haben Vorrang.');
       }
       return 'limit';
     }
-    if (!force && usage.percent >= USAGE_SLOW_PERCENT && this.slowCounter++ % 3 !== 0) return 'slow';
+    if (force) return null;
+    if (usage.percent >= USAGE_SLOWER_PERCENT) return this.slowCounter++ % 5 === 0 ? null : 'slow';
+    if (usage.percent >= USAGE_SLOW_PERCENT) return this.slowCounter++ % 2 === 0 ? null : 'slow';
     return null;
   }
 

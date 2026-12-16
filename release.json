@@ -1,8 +1,10 @@
 {
-  "version": "1.1.1",
+  "version": "1.2.0",
   "date": "2026-12-16",
   "notes": [
-    "DMs haben jetzt Vorrang: Bei vielen Kommentaren werden zuerst alle DMs verschickt, die öffentlichen Antworten danach.",
-    "Das kaputte Profilbild-Symbol oben rechts wird ausgeblendet, wenn Instagram den Bild-Link ungültig macht."
+    "Die Warteschlange läuft jetzt durchgehend: Das Tool verteilt die Nachrichten gleichmäßig über die Stunde, statt loszusenden und dann lange zu pausieren.",
+    "Das Tool lernt selbst, wie viele Anfragen Instagram pro Stunde erlaubt, und hält sich daran – dadurch bremst Instagram kaum noch.",
+    "Bremst Instagram doch einmal, gibt es nur eine kurze Pause (ab 2 Minuten) statt bis zu 30 Minuten.",
+    "Im Reiter Aktivität siehst du das aktuelle Tempo und wie lange die Warteschlange noch braucht."
   ]
 }

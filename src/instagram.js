@@ -27,6 +27,7 @@ const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80001, 80002, 80003, 80004, 80
 
 /** Wie lange eine gemessene Auslastung als aktuell gilt. */
 const USAGE_TTL_MS = 10 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * Liest die Auslastungs-Angaben, die Meta bei jeder Antwort mitschickt
@@ -111,6 +112,7 @@ class InstagramClient {
     getAccountId = () => null,
     fetchImpl = globalThis.fetch,
     timeoutMs = 15000,
+    now = () => Date.now(),
   }) {
     this.baseUrl = baseUrl;
     this.facebookBaseUrl = facebookBaseUrl;
@@ -121,25 +123,73 @@ class InstagramClient {
     this.fetch = fetchImpl;
     this.timeoutMs = timeoutMs;
     this.usage = null; // { percent, regainMinutes, at }
+    this.now = now;
+    this.callLog = []; // Zeitpunkte aller Anfragen der letzten Stunde
+    this.limitEstimate = null; // geschätzte erlaubte Anfragen pro Stunde
+    this.lastLimitHitAt = 0;
+    this.lastHeaderAt = 0;
+    this.lastProbeAt = 0;
+  }
+
+  /** Anzahl eigener Anfragen in der letzten Stunde (Instagram zählt eine rollierende Stunde). */
+  callsLastHour(now = this.now()) {
+    while (this.callLog.length && now - this.callLog[0] >= HOUR_MS) this.callLog.shift();
+    return this.callLog.length;
+  }
+
+  /**
+   * Geschätztes Stundenlimit (Anfragen pro Stunde) – gelernt aus Metas Auslastungs-Angaben
+   * bzw. aus dem Moment, in dem Instagram bremst. null, solange unbekannt.
+   */
+  estimatedHourlyLimit(now = this.now()) {
+    // Ohne Auslastungs-Angaben von Meta: Wurde eine Stunde lang nicht gebremst, das Limit vorsichtig
+    // um 10 % höher ansetzen – so findet das Tool auch wieder heraus, wenn mehr erlaubt ist.
+    if (this.limitEstimate && now - this.lastHeaderAt > USAGE_TTL_MS && now - this.lastLimitHitAt > HOUR_MS && now - this.lastProbeAt > HOUR_MS) {
+      if (this.lastProbeAt) this.limitEstimate = Math.round(this.limitEstimate * 1.1);
+      this.lastProbeAt = now;
+    }
+    return this.limitEstimate;
+  }
+
+  learnLimit({ percent = null, limited = false }) {
+    const calls = this.callsLastHour();
+    let estimate = null;
+    if (limited) {
+      this.lastLimitHitAt = this.now();
+      estimate = Math.max(10, calls);
+    } else if (percent !== null) this.lastHeaderAt = this.now();
+    if (limited) estimate = Math.max(10, calls);
+    else if (percent !== null && percent >= 10 && calls >= 3) estimate = calls / (percent / 100);
+    if (!estimate || !Number.isFinite(estimate)) return;
+    // Beim Bremsen sofort übernehmen, sonst sanft angleichen.
+    this.limitEstimate = limited || !this.limitEstimate ? Math.round(estimate) : Math.round(this.limitEstimate * 0.7 + estimate * 0.3);
   }
 
   /** Letzte gemessene Auslastung des Instagram-Kontingents (Prozent), oder null, wenn unbekannt/veraltet. */
-  usageInfo(now = Date.now()) {
-    if (!this.usage || now - this.usage.at > USAGE_TTL_MS) return null;
+  usageInfo(now = this.now()) {
+    let info = this.usage;
+    if (!info || now - info.at > USAGE_TTL_MS) info = null;
     // Nach Ablauf der angekündigten Wartezeit gilt das Limit als wieder frei.
-    if (this.usage.limitedUntil && now >= this.usage.limitedUntil) return null;
-    return this.usage;
+    else if (info.limitedUntil && now >= info.limitedUntil) info = null;
+    // Zusätzlich selbst mitzählen: eigene Anfragen der letzten Stunde im Verhältnis zum gelernten Limit.
+    if (this.limitEstimate) {
+      const own = Math.round((this.callsLastHour(now) / this.limitEstimate) * 100);
+      if (!info) info = { percent: own, regainMinutes: 0, at: now, estimated: true };
+      else if (own > info.percent) info = { ...info, percent: own };
+    }
+    return info;
   }
 
-  recordUsage(usage, { limited = false, now = Date.now() } = {}) {
+  recordUsage(usage, { limited = false, now = this.now() } = {}) {
     if (!usage && !limited) return;
     const percent = limited ? 100 : usage.percent;
-    const regainMinutes = usage?.regainMinutes || (limited ? 15 : 0);
+    const regainMinutes = usage?.regainMinutes || 0;
     this.usage = {
       percent,
       regainMinutes,
       at: now,
-      limitedUntil: limited ? now + regainMinutes * 60000 : null,
+      // Ohne Angabe von Meta gilt die Sperre nach 2 Minuten als vorbei (dann wird vorsichtig weitergemacht).
+      limitedUntil: limited ? now + Math.max(regainMinutes, 2) * 60000 : null,
     };
   }
 
@@ -175,6 +225,7 @@ class InstagramClient {
       init.body = JSON.stringify(json);
     }
 
+    this.callLog.push(this.now());
     let res;
     try {
       res = await this.fetch(url, init);
@@ -197,8 +248,10 @@ class InstagramClient {
       const code = typeof e.code === 'number' ? e.code : null;
       const rateLimited = RATE_LIMIT_CODES.has(code) || res.status === 429;
       const transient = res.status >= 500 || e.is_transient === true || TRANSIENT_CODES.has(code);
-      if (rateLimited) this.recordUsage(usage, { limited: true });
-      else this.recordUsage(usage);
+      if (rateLimited) {
+        this.recordUsage(usage, { limited: true });
+        this.learnLimit({ limited: true });
+      } else this.recordUsage(usage);
       throw new GraphApiError(e.error_user_msg || e.message || `HTTP ${res.status}`, {
         status: res.status,
         code,
@@ -210,6 +263,7 @@ class InstagramClient {
       });
     }
     this.recordUsage(usage);
+    if (usage) this.learnLimit({ percent: usage.percent });
     return body;
   }
 

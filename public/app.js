@@ -575,10 +575,23 @@ function renderLimitNotice() {
   box.replaceChildren();
   const limits = state.status?.limits;
   if (!limits) return;
+  const waiting = (state.status.jobs.pending || 0) + (state.status.jobs.running || 0);
   if (limits.paused_until && limits.paused_until > Date.now()) {
     const time = new Date(limits.paused_until).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
     box.append(
-      el('div', { class: 'banner banner-info' }, `⏸️ Instagram bremst gerade (zu viele Anfragen). Der Versand macht um ${time} Uhr automatisch weiter – du musst nichts tun.`),
+      el('div', { class: 'banner banner-info' }, `⏸️ Instagram bremst kurz (zu viele Anfragen). Um ${time} Uhr geht es automatisch weiter – du musst nichts tun.`),
+    );
+  } else if (waiting > 10 && limits.pacing_seconds >= 5) {
+    const perMinute = 60 / limits.pacing_seconds;
+    const pace = perMinute >= 1 ? `etwa ${Math.round(perMinute)} Nachrichten pro Minute` : `etwa 1 Nachricht alle ${Math.round(limits.pacing_seconds / 60)} Min.`;
+    const restMin = Math.ceil((waiting * limits.pacing_seconds) / 60);
+    const rest = restMin < 60 ? `ca. ${restMin} Min.` : `ca. ${Math.floor(restMin / 60)} Std. ${restMin % 60} Min.`;
+    box.append(
+      el(
+        'div',
+        { class: 'banner banner-info' },
+        `📤 Die Warteschlange wird gleichmäßig abgearbeitet: ${pace} – so viel, wie Instagram erlaubt. Voraussichtlich fertig in ${rest}`,
+      ),
     );
   }
   if (limits.retryable_failed > 0) {
@@ -1025,7 +1038,10 @@ async function renderSettings() {
           'Einschalten mit der Umgebungsvariable POLL_INTERVAL_SECONDS (z. B. 60).',
       }),
       s.limits && s.limits.usage_percent !== null
-        ? el('p', { class: 'hint', text: `Aktuelle Auslastung des Instagram-Kontingents: ${Math.round(s.limits.usage_percent)} % (ab 50 % fragt das Tool seltener ab, ab 80 % pausiert es die Abfrage, damit DMs Vorrang haben).` })
+        ? el('p', {
+            class: 'hint',
+            text: `Aktuelle Auslastung des Instagram-Kontingents: ${Math.round(s.limits.usage_percent)} %. Je höher die Auslastung, desto gleichmäßiger und langsamer sendet das Tool und desto seltener fragt es nach neuen Kommentaren – so bleibt genug für die DMs.`,
+          })
         : null,
       s.polling.enabled && s.polling.since
         ? el('p', { class: 'hint', text: `Berücksichtigt Kommentare ab ${formatDate(s.polling.since)} (ältere bekommen keine nachträglichen Antworten).` })

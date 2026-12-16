@@ -184,6 +184,9 @@ function createApp({ config, store, client, poller = null, worker = null, update
       limits: {
         usage_percent: client.usageInfo?.()?.percent ?? null,
         paused_until: worker?.pauseInfo?.()?.paused_until ?? null,
+        pacing_seconds: worker?.currentIntervalMs
+          ? Math.round(worker.currentIntervalMs(store.jobCounts().pending + store.jobCounts().running) / 1000)
+          : 0,
         retryable_failed: retryableFailures(store).length,
       },
       comments_total: store.countComments(),

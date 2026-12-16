@@ -335,6 +335,9 @@ function createStore(db) {
         .run(runAt, now(), id);
       return info.changes > 0;
     },
+    countDueJobs(at = now()) {
+      return db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'pending' AND run_at <= ?`).get(at).n;
+    },
     listFailedJobs() {
       return db
         .prepare(

@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { openDatabase } = require('../src/db');
 const { handleComment } = require('../src/automation');
-const { Worker, retryableFailures, retryRateLimitFailures } = require('../src/worker');
+const { Worker, retryableFailures, retryRateLimitFailures, pacingMs } = require('../src/worker');
 const { Poller } = require('../src/poller');
 const { InstagramClient, GraphApiError, parseUsageHeaders } = require('../src/instagram');
 
@@ -59,12 +59,13 @@ test('Limit-Fehler (#4) wird erkannt und die Auslastung auf 100 % gesetzt', asyn
   const err = await client.replyToComment('c1', 'Hi').catch((e) => e);
   assert.equal(err.rateLimited, true);
   assert.equal(err.transient, true);
-  assert.equal(err.regainMinutes, 15);
+  assert.equal(err.regainMinutes, 0);
   assert.equal(client.usageInfo().percent, 100);
-  assert.equal(client.usageInfo(Date.now() + 16 * MIN), null, 'nach der Wartezeit gilt das Limit als frei');
+  assert.ok(client.usageInfo(Date.now() + 3 * MIN).percent < 100, 'nach kurzer Zeit wird vorsichtig weitergemacht');
+  assert.equal(client.estimatedHourlyLimit(), 10, 'Limit gelernt (mindestens 10)');
 });
 
-test('Worker: bei Instagram-Limit lange warten und Versand pausieren statt aufzugeben', async () => {
+test('Worker: bei Instagram-Limit kurz pausieren statt aufzugeben', async () => {
   const store = setup();
   handleComment(store, comment('c1', '1'), { now: 0 });
   handleComment(store, comment('c2', '2'), { now: 0 });
@@ -90,16 +91,17 @@ test('Worker: bei Instagram-Limit lange warten und Versand pausieren statt aufzu
   assert.equal(await worker.tick(), 0, 'während der Pause wird nichts gesendet');
 
   limited = false;
-  now += 6 * MIN; // Pause (5 Min.) vorbei
+  now += 2 * MIN + 1000; // kurze Pause (2 Min.) vorbei
   await worker.tick();
   assert.deepEqual(store.jobCounts(), { pending: 0, running: 0, done: 4, failed: 0 });
   assert.ok(sent.includes('dm:c1') && sent.includes('dm:c2'));
 });
 
-test('Worker: gibt erst nach vielen Stunden auf', async () => {
+test('Worker: versucht es bei Limits weiter, bis die 7 Tage fast um sind', async () => {
   const store = setup();
   handleComment(store, comment('c1'), { now: 0 });
-  let now = MIN;
+  const start = Date.now();
+  let now = start;
   const client = {
     sendPrivateReply: async () => {
       throw new GraphApiError('(#4) Application request limit reached', { code: 4, rateLimited: true });
@@ -107,13 +109,39 @@ test('Worker: gibt erst nach vielen Stunden auf', async () => {
     replyToComment: async () => ({}),
   };
   const worker = new Worker({ store, client, minIntervalMs: 0, logger: silent, now: () => now });
-  for (let i = 0; i < 20 && store.jobCounts().failed === 0; i++) {
-    now += 13 * 60 * MIN;
-    await worker.tick();
-  }
+  now = start + 3 * 24 * 60 * MIN; // nach 3 Tagen: weiter versuchen
+  await worker.tick();
+  assert.equal(store.jobCounts().failed, 0);
+  now = start + 6.6 * 24 * 60 * MIN; // nach 6,6 Tagen: aufgeben (DM nicht mehr erlaubt)
+  await worker.tick();
   assert.equal(store.jobCounts().failed, 1);
-  const dm = store.listComments()[0].jobs.find((j) => j.type === 'dm');
-  assert.equal(dm.attempts, 8);
+});
+
+test('Tempo passt sich der Instagram-Auslastung an', async () => {
+  assert.equal(pacingMs(null), 0);
+  assert.equal(pacingMs(40), 0);
+  assert.equal(pacingMs(60), 10000);
+  assert.equal(pacingMs(90), 60000);
+
+  const store = setup();
+  handleComment(store, comment('c1', '1'), { now: 0 });
+  handleComment(store, comment('c2', '2'), { now: 0 });
+  let now = 60 * 1000;
+  const sent = [];
+  const client = {
+    usageInfo: () => ({ percent: 90 }),
+    sendPrivateReply: async (id) => sent.push(`dm:${id}`),
+    replyToComment: async (id) => sent.push(`reply:${id}`),
+  };
+  const worker = new Worker({ store, client, minIntervalMs: 0, logger: silent, now: () => now });
+  await worker.tick();
+  assert.deepEqual(sent, ['dm:c1'], 'bei 90 % nur eine Nachricht, dann Abstand');
+  now += 30 * 1000;
+  await worker.tick();
+  assert.equal(sent.length, 1, 'nach 30 s noch nicht');
+  now += 31 * 1000;
+  await worker.tick();
+  assert.deepEqual(sent, ['dm:c1', 'dm:c2'], 'nach einer Minute die nächste – durchgehend, ohne lange Sperre');
 });
 
 test('Wegen Limit fehlgeschlagene Nachrichten lassen sich gesammelt nachholen', () => {
@@ -169,14 +197,20 @@ test('Abfrage-Modus: nur Beiträge mit Automation, bei hoher Auslastung pausiert
   await poller.poll();
   assert.deepEqual(calls, ['count:m7', 'comments:m7']);
 
-  usage = { percent: 85 };
+  usage = { percent: 100 };
   calls.length = 0;
   now += 60000;
   assert.equal((await poller.poll()).skipped, 'limit');
-  assert.deepEqual(calls, [], 'bei 85 % Auslastung keine Abfrage');
+  assert.deepEqual(calls, [], 'während Instagram bremst keine Abfrage');
+
+  usage = { percent: 85 };
+  const results = [];
+  for (let i = 0; i < 5; i++) results.push((await poller.poll()).skipped ?? 'abgefragt');
+  assert.equal(results.filter((r) => r === 'abgefragt').length, 1, 'bei 85 % nur jede 5. Abfrage');
 
   store.updateRule(1, { ...store.getRule(1), enabled: false });
   usage = null;
+  calls.length = 0;
   await poller.poll();
   assert.deepEqual(calls, [], 'ohne aktive Automation keine Abfrage');
 });
