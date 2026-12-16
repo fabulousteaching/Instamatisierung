@@ -240,6 +240,18 @@ Die Dateien liegen dort unter `~/sites/<deine-subdomain>`. Diesen Ordner zeigt d
 
 `.env` und `data` bleiben dabei unverändert.
 
+## Zweite Meta-App (mehr Tempo, auf eigenes Risiko)
+
+Instagram vergibt das Anfrage-Kontingent pro Meta-App. Mit einer zweiten App-Registrierung für dasselbe Instagram-Konto verteilt das Tool die DMs auf beide Apps und schafft bis zu doppelt so viele pro Stunde. Metas Obergrenze von 750 DMs pro Stunde und Konto hält das Tool dabei ein.
+
+> ⚠️ Grauzone: Meta verbietet das nicht ausdrücklich, kann aber Apps einschränken, die Limits umgehen. Die zweite App lässt sich im Tool jederzeit pausieren oder entfernen.
+
+1. Im Meta-Entwicklerportal eine **zweite App** anlegen, genau wie in Teil 3 (z. B. „Quick Response 2“): Anwendungsfall „Nachrichten und Inhalte auf Instagram verwalten“, dasselbe **Unternehmensportfolio**.
+2. Bei der neuen App: **API setup with Unified login → Neue Konfiguration erstellen** (Vorgaben übernehmen, **dasselbe Instagram-Konto** wählen), Weiterleitungs-URL `https://example.com/callback` speichern, **Konfigurations-ID** notieren.
+3. **App-ID** und **App-Geheimcode** der neuen App notieren (App-Einstellungen → Grundlegendes).
+4. Im Tool: **Einstellungen → „Zweite Meta-App“**: die drei Werte eintragen → **Bei Meta anmelden** → dasselbe Instagram-Konto wählen → Adresse aus der Adresszeile kopieren → **Verbinden**.
+5. Im Reiter **Aktivität** siehst du in „Letzte Stunde“, wie viel jede App sendet.
+
 ## Tool aktualisieren (neue Version übernehmen)
 
 Deine Einstellungen (`.env`) und deine Daten (Ordner `data`: Automationen, Verbindung zu Instagram) bleiben dabei erhalten.

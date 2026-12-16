@@ -14,12 +14,13 @@ const { saveAccessToken } = require('./account');
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 
-function oauthSettings(store) {
+// prefix: '' für die Haupt-App, 'app2_' für die zweite Meta-App (eigene Einstellungen).
+function oauthSettings(store, prefix = '') {
   return {
-    app_id: store.getSetting('fb_app_id') || '',
-    config_id: store.getSetting('fb_config_id') || '',
-    redirect_uri: store.getSetting('fb_redirect_uri') || '',
-    has_secret: !!store.getSetting('fb_app_secret'),
+    app_id: store.getSetting(`${prefix}fb_app_id`) || '',
+    config_id: store.getSetting(`${prefix}fb_config_id`) || '',
+    redirect_uri: store.getSetting(`${prefix}fb_redirect_uri`) || '',
+    has_secret: !!store.getSetting(`${prefix}fb_app_secret`),
   };
 }
 
@@ -33,7 +34,7 @@ function isHttpUrl(value) {
 }
 
 /** Speichert App-ID, App-Geheimschlüssel, Konfigurations-ID und Weiterleitungs-URL. */
-function saveOAuthSettings(store, input = {}) {
+function saveOAuthSettings(store, input = {}, prefix = '') {
   const appId = String(input.app_id ?? '').trim();
   const configId = String(input.config_id ?? '').trim();
   const redirectUri = String(input.redirect_uri ?? '').trim();
@@ -44,7 +45,7 @@ function saveOAuthSettings(store, input = {}) {
   if (!/^\d{5,40}$/.test(configId)) errors.push('Die Konfigurations-ID besteht nur aus Ziffern.');
   if (!isHttpUrl(redirectUri)) errors.push('Die Weiterleitungs-URL muss mit http:// oder https:// beginnen.');
   if (appSecret && !/^[0-9a-f]{16,64}$/i.test(appSecret)) errors.push('Der App-Geheimschlüssel sieht nicht richtig aus (32 Zeichen, 0–9 und a–f).');
-  if (!appSecret && !store.getSetting('fb_app_secret')) errors.push('Bitte den App-Geheimschlüssel eintragen.');
+  if (!appSecret && !store.getSetting(`${prefix}fb_app_secret`)) errors.push('Bitte den App-Geheimschlüssel eintragen.');
   if (errors.length) {
     const err = new Error(errors[0]);
     err.details = errors;
@@ -52,18 +53,18 @@ function saveOAuthSettings(store, input = {}) {
   }
 
   store.transaction(() => {
-    store.setSetting('fb_app_id', appId);
-    store.setSetting('fb_config_id', configId);
-    store.setSetting('fb_redirect_uri', redirectUri);
-    if (appSecret) store.setSetting('fb_app_secret', appSecret);
+    store.setSetting(`${prefix}fb_app_id`, appId);
+    store.setSetting(`${prefix}fb_config_id`, configId);
+    store.setSetting(`${prefix}fb_redirect_uri`, redirectUri);
+    if (appSecret) store.setSetting(`${prefix}fb_app_secret`, appSecret);
   });
 }
 
 /** Baut die Meta-Login-URL und merkt sich einen Einmal-Wert ("state") gegen Fälschungen. */
-function buildLoginUrl(store, { version, now = Date.now() }) {
-  const s = oauthSettings(store);
+function buildLoginUrl(store, { version, now = Date.now(), prefix = '' }) {
+  const s = oauthSettings(store, prefix);
   const state = crypto.randomBytes(16).toString('hex');
-  store.setSetting('oauth_state', `${state}.${now + STATE_TTL_MS}`);
+  store.setSetting(`${prefix}oauth_state`, `${state}.${now + STATE_TTL_MS}`);
   const url = new URL(`https://www.facebook.com/${version}/dialog/oauth`);
   url.searchParams.set('client_id', s.app_id);
   url.searchParams.set('config_id', s.config_id);
@@ -74,14 +75,14 @@ function buildLoginUrl(store, { version, now = Date.now() }) {
   return url.toString();
 }
 
-function checkState(store, state, now = Date.now()) {
-  const saved = store.getSetting('oauth_state');
+function checkState(store, state, now = Date.now(), prefix = '') {
+  const saved = store.getSetting(`${prefix}oauth_state`);
   if (!saved || !state) return false;
   const [value, expires] = saved.split('.');
   const a = Buffer.from(String(value));
   const b = Buffer.from(String(state));
   const ok = a.length === b.length && crypto.timingSafeEqual(a, b) && Number(expires) >= now;
-  if (ok) store.setSetting('oauth_state', null);
+  if (ok) store.setSetting(`${prefix}oauth_state`, null);
   return ok;
 }
 
@@ -110,19 +111,23 @@ function parseRedirectInput(input) {
   return { code: text };
 }
 
-/** Tauscht den Code gegen einen Token und verbindet das Instagram-Konto. */
-async function completeLogin(store, client, { code, state, requireState = true, now = Date.now() }) {
+/**
+ * Tauscht den Code gegen einen Token. Standard: Token als Haupt-Verbindung speichern.
+ * Mit `save` lässt sich das Speichern ersetzen (z. B. für die zweite Meta-App).
+ */
+async function completeLogin(store, client, { code, state, requireState = true, now = Date.now(), prefix = '', save = null }) {
   if (!code) throw new Error('Kein Code von Meta erhalten.');
-  if ((requireState || state) && !checkState(store, state, now)) {
+  if ((requireState || state) && !checkState(store, state, now, prefix)) {
     throw new Error('Die Anmeldung ist abgelaufen oder ungültig. Bitte im Dashboard erneut auf „Bei Meta anmelden“ klicken.');
   }
-  const s = oauthSettings(store);
-  const appSecret = store.getSetting('fb_app_secret');
+  const s = oauthSettings(store, prefix);
+  const appSecret = store.getSetting(`${prefix}fb_app_secret`);
   if (!s.app_id || !appSecret || !s.redirect_uri) {
     throw new Error('App-ID, App-Geheimschlüssel oder Weiterleitungs-URL fehlen in den Einstellungen.');
   }
   const res = await client.exchangeCode({ appId: s.app_id, appSecret, redirectUri: s.redirect_uri, code });
   if (!res || !res.access_token) throw new Error('Meta hat keinen Token zurückgegeben.');
+  if (save) return save(res.access_token);
   return saveAccessToken(store, client, res.access_token, { now });
 }
 

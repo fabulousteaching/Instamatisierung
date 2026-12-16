@@ -24,6 +24,7 @@ const { oauthSettings, saveOAuthSettings, buildLoginUrl, parseRedirectInput, com
 const { Worker, retryableFailures, retryRateLimitFailures } = require('./worker');
 const { Poller } = require('./poller');
 const { Updater } = require('./updater');
+const secondApp = require('./secondapp');
 const {
   COOKIE_NAME,
   SESSION_TTL_MS,
@@ -33,6 +34,19 @@ const {
   parseCookies,
   LoginLimiter,
 } = require('./auth');
+
+/** Anfragen der letzten Stunde über alle verbundenen Apps zusammengezählt. */
+function combinedStats(clients) {
+  const total = { total: 0, dm: 0, reply: 0, poll: 0, other: 0, rejected: 0 };
+  let any = false;
+  for (const c of clients) {
+    if (!c || !c.statsLastHour) continue;
+    any = true;
+    const s = c.statsLastHour();
+    for (const k of Object.keys(total)) total[k] += s[k] || 0;
+  }
+  return any ? total : null;
+}
 
 class HttpError extends Error {
   constructor(status, message, details) {
@@ -48,7 +62,7 @@ function parseId(value) {
   return id;
 }
 
-function createApp({ config, store, client, poller = null, worker = null, updater = null, logger = console }) {
+function createApp({ config, store, client, client2 = null, poller = null, worker = null, updater = null, logger = console }) {
   const app = express();
   const limiter = new LoginLimiter();
 
@@ -189,8 +203,9 @@ function createApp({ config, store, client, poller = null, worker = null, update
           ? Math.round(worker.currentIntervalMs(store.jobCounts().pending + store.jobCounts().running) / 1000)
           : 0,
         retryable_failed: retryableFailures(store).length,
-        last_hour: client.statsLastHour ? client.statsLastHour() : null,
+        last_hour: combinedStats([client, secondApp.secondAppEnabled(store) ? client2 : null]),
         estimated_limit: client.estimatedHourlyLimit ? client.estimatedHourlyLimit() : null,
+        lanes: worker?.laneInfo ? worker.laneInfo() : null,
         buttons_unsupported: !!store.getSetting('dm_buttons_unsupported_at'),
       },
       comments_total: store.countComments(),
@@ -353,6 +368,54 @@ function createApp({ config, store, client, poller = null, worker = null, update
     }
   });
 
+  // ----- Zweite Meta-App (mehr Kontingent) -----
+  api.get('/app2', (req, res) => {
+    const o = oauthSettings(store, secondApp.PREFIX);
+    res.json({ ...secondApp.secondAppStatus(store), ...o, redirect_uri: o.redirect_uri || 'https://example.com/callback' });
+  });
+
+  api.post('/app2/start', (req, res) => {
+    if (!client2) throw new HttpError(400, 'Zweite App ist hier nicht verfügbar.');
+    try {
+      saveOAuthSettings(store, req.body || {}, secondApp.PREFIX);
+    } catch (err) {
+      throw new HttpError(400, err.message, err.details);
+    }
+    res.json({ login_url: buildLoginUrl(store, { version: config.graphVersion, prefix: secondApp.PREFIX }) });
+  });
+
+  api.post('/app2/exchange', async (req, res) => {
+    if (!client2) throw new HttpError(400, 'Zweite App ist hier nicht verfügbar.');
+    const parsed = parseRedirectInput(req.body?.input);
+    if (parsed.error) throw new HttpError(400, `Meta meldet: ${parsed.error}`);
+    try {
+      const account = await completeLogin(store, client2, {
+        ...parsed,
+        requireState: false,
+        prefix: secondApp.PREFIX,
+        save: (token) => secondApp.saveSecondAppToken(store, client2, token),
+      });
+      logger.log(`Zweite Meta-App verbunden: @${account.username}`);
+      res.json({ ok: true, username: account.username, app2: secondApp.secondAppStatus(store) });
+    } catch (err) {
+      throw new HttpError(400, `Verbinden fehlgeschlagen: ${err.message}`);
+    }
+  });
+
+  api.post('/app2/enabled', (req, res) => {
+    try {
+      secondApp.setSecondAppEnabled(store, !!req.body?.enabled);
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+    res.json({ ok: true, app2: secondApp.secondAppStatus(store) });
+  });
+
+  api.post('/app2/remove', (req, res) => {
+    secondApp.removeSecondApp(store);
+    res.json({ ok: true, app2: secondApp.secondAppStatus(store) });
+  });
+
   // ----- Updates -----
   api.get('/update/check', async (req, res) => {
     if (!updater) throw new HttpError(400, 'Updates sind hier nicht verfügbar.');
@@ -461,9 +524,20 @@ async function main() {
 
   await syncEnvToken(store, client, config.initialAccessToken, { accountId: config.initialAccountId });
 
+  // Zweite Meta-App: eigenes Kontingent, gleiches Instagram-Konto
+  const client2 = new InstagramClient({
+    baseUrl: config.graphBaseUrl,
+    facebookBaseUrl: config.facebookGraphBaseUrl,
+    version: config.graphVersion,
+    getToken: () => store.getSetting('app2_access_token'),
+    getMode: () => store.getSetting('app2_api_mode'),
+    getAccountId: () => store.getSetting('app2_ig_user_id') || getAccountId(store),
+  });
+
   const worker = new Worker({
     store,
     client,
+    extraClients: () => (secondApp.secondAppEnabled(store) ? [client2] : []),
     minIntervalMs: config.minSecondsBetweenApiCalls * 1000,
     maxAttempts: config.maxAttempts,
   });
@@ -476,7 +550,7 @@ async function main() {
   poller?.start();
 
   const updater = new Updater();
-  const app = createApp({ config, store, client, poller, worker, updater });
+  const app = createApp({ config, store, client, client2, poller, worker, updater });
   const server = app.listen(config.port, () => {
     console.log(`Instamatisierung läuft – Dashboard: http://localhost:${config.port}`);
     const lan = Object.values(os.networkInterfaces())

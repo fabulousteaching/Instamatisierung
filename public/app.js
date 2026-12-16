@@ -715,10 +715,12 @@ function renderActivityMeta() {
     ];
     if (h.rejected) parts.push(`${h.rejected}× von Instagram gebremst`);
     const limit = state.status.limits.estimated_limit;
+    const lanes = state.status.limits.lanes || [];
+    const perApp = lanes.length > 1 ? ` · ${lanes.map((l) => `${l.name}: ${l.sent_last_hour} gesendet${l.paused_until ? ' (gebremst)' : ''}`).join(' · ')}` : '';
     box.append(
       el('br'),
       el('strong', { text: 'Letzte Stunde: ' }),
-      `${parts.join(' · ')} – insgesamt ${h.total} Anfragen an Instagram${limit ? ` (erlaubt sind geschätzt ca. ${limit} pro Stunde)` : ''}.`,
+      `${parts.join(' · ')} – insgesamt ${h.total} Anfragen an Instagram${limit && lanes.length <= 1 ? ` (erlaubt sind geschätzt ca. ${limit} pro Stunde)` : ''}${perApp}.`,
     );
   }
 }
@@ -1019,6 +1021,9 @@ async function renderSettings() {
     ),
   );
 
+  // --- Zweite Meta-App ---
+  if (acc.connected) box.append(await renderSecondAppCard());
+
   // --- Webhook ---
   const urlInput = el('input', { type: 'text', readonly: true, value: s.webhook.url });
   const copyBtn = el('button', { class: 'btn', type: 'button', text: 'Kopieren' });
@@ -1119,6 +1124,116 @@ async function renderSettings() {
       el('p', { class: 'hint', text: `Graph-API-Version: ${s.graph_version} · Ausführliche Anleitung: README.md` }),
     ),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Zweite Meta-App (mehr Kontingent)
+// ---------------------------------------------------------------------------
+
+async function renderSecondAppCard() {
+  let a;
+  try {
+    a = await api('GET', '/app2');
+  } catch (err) {
+    return el('div', { class: 'card' }, el('h2', { text: 'Zweite Meta-App' }), el('p', { class: 'error', text: err.message }));
+  }
+  const card = el('div', { class: 'card' });
+  card.append(
+    el('h2', {}, 'Zweite Meta-App (mehr Tempo) ', a.connected ? check(a.enabled, a.enabled ? 'aktiv' : 'pausiert', 'pausiert') : null),
+    el('p', {
+      class: 'hint',
+      text:
+        'Instagram vergibt das Kontingent pro App. Mit einer zweiten App-Registrierung für dasselbe Instagram-Konto verteilt das Tool die DMs auf beide und schafft bis zu doppelt so viele pro Stunde. ' +
+        'Metas Obergrenze von 750 DMs pro Stunde und Konto wird dabei eingehalten.',
+    }),
+    el('p', {
+      class: 'banner banner-warn',
+      text: '⚠️ Grauzone: Meta verbietet das nicht ausdrücklich, kann aber Apps einschränken, die Limits umgehen. Du nutzt das auf eigenes Risiko – hier jederzeit pausierbar.',
+    }),
+  );
+
+  if (a.connected) {
+    const toggle = el('button', { class: 'btn btn-sm', type: 'button', text: a.enabled ? 'Pausieren' : 'Aktivieren' });
+    toggle.addEventListener('click', () =>
+      withBusy(toggle, async () => {
+        try {
+          await api('POST', '/app2/enabled', { enabled: !a.enabled });
+          toast(a.enabled ? 'Zweite App pausiert' : 'Zweite App aktiv ✓');
+          renderSettings();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      }),
+    );
+    const remove = el('button', { class: 'btn btn-sm btn-ghost btn-danger', type: 'button', text: 'Entfernen' });
+    remove.addEventListener('click', async () => {
+      if (!confirm('Zweite App wirklich entfernen? (Die App bei Meta bleibt bestehen.)')) return;
+      try {
+        await api('POST', '/app2/remove', {});
+        toast('Zweite App entfernt');
+        renderSettings();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+    card.append(
+      el('p', {}, `Verbunden mit @${a.username || '?'}`, a.connected_at ? el('span', { class: 'muted', text: ` · seit ${formatDate(a.connected_at)}` }) : ''),
+      el('div', { class: 'row gap wrap' }, toggle, remove),
+    );
+    return card;
+  }
+
+  const appId = el('input', { type: 'text', inputmode: 'numeric', value: a.app_id, placeholder: 'App-ID der zweiten App', autocomplete: 'off' });
+  const secret = el('input', { type: 'password', placeholder: a.has_secret ? '•••••••• (gespeichert)' : 'App-Geheimschlüssel der zweiten App', autocomplete: 'off' });
+  const configId = el('input', { type: 'text', inputmode: 'numeric', value: a.config_id, placeholder: 'Konfigurations-ID der zweiten App', autocomplete: 'off' });
+  const redirect = el('input', { type: 'text', value: a.redirect_uri });
+  const paste = el('input', { type: 'text', placeholder: 'https://…?code=…', autocomplete: 'off' });
+  const login = el('button', { class: 'btn btn-primary', type: 'button', text: 'Bei Meta anmelden' });
+  login.addEventListener('click', () =>
+    withBusy(login, async () => {
+      const tab = window.open('about:blank', '_blank');
+      if (tab) tab.opener = null;
+      try {
+        const res = await api('POST', '/app2/start', { app_id: appId.value, app_secret: secret.value, config_id: configId.value, redirect_uri: redirect.value });
+        if (tab) tab.location.href = res.login_url;
+        else window.location.href = res.login_url;
+        toast('Meta wurde in einem neuen Tab geöffnet');
+      } catch (err) {
+        if (tab) tab.close();
+        toast(err.message, true);
+      }
+    }),
+  );
+  const connect = el('button', { class: 'btn btn-primary', type: 'button', text: 'Verbinden' });
+  connect.addEventListener('click', () =>
+    withBusy(connect, async () => {
+      try {
+        const res = await api('POST', '/app2/exchange', { input: paste.value });
+        toast(`Zweite App verbunden mit @${res.username} ✓`);
+        renderSettings();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    }),
+  );
+  card.append(
+    el(
+      'div',
+      { class: 'grid-2' },
+      el('div', {}, el('label', { text: 'App-ID (zweite App)' }), appId),
+      el('div', {}, el('label', { text: 'App-Geheimschlüssel (zweite App)' }), secret),
+    ),
+    el('label', { text: 'Konfigurations-ID (zweite App)' }),
+    configId,
+    el('label', { text: 'Weiterleitungs-URL (genau so bei der zweiten App eintragen)' }),
+    redirect,
+    el('h3', { class: 'step', text: 'Schritt 1' }),
+    login,
+    el('h3', { class: 'step', text: 'Schritt 2' }),
+    el('p', { class: 'hint', text: 'Nach der Anmeldung die komplette Adresse aus der Adresszeile des neuen Tabs (enthält „?code=“) hier einfügen. Wähle bei Meta dasselbe Instagram-Konto wie bei der ersten App.' }),
+    el('div', { class: 'copy-row' }, paste, connect),
+  );
+  return card;
 }
 
 // ---------------------------------------------------------------------------
